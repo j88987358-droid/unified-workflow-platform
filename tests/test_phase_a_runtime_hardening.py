@@ -31,6 +31,22 @@ class FakeLeaseStorage:
             raise self.error
         return self.result
 
+    def lease_start(self, task_id, owner, lease_seconds=60):
+        del lease_seconds
+        if self.error:
+            raise self.error
+        if self.result.get("active"):
+            return {"success": False, "valid": False, "error": "LEASE_ALREADY_HELD"}
+        self.result = {"success": True, "active": True, "owner": owner}
+        return {"success": True, "valid": True}
+
+    def lease_release(self, task_id, owner, lease_seconds=60):
+        del task_id, lease_seconds
+        if self.result.get("owner") == owner:
+            self.result = {"success": True, "active": False}
+            return {"success": True, "released": True}
+        return {"success": True, "released": False}
+
 
 def make_engine(storage=None, lease_factory=None):
     storage = storage or InMemoryStorage()
