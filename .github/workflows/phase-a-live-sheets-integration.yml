@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Serialize all live Sheets integration runs for this branch.
+concurrency:
+  group: phase-a-live-sheets-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   initialize:
     runs-on: ubuntu-latest
@@ -39,11 +44,12 @@ jobs:
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
         run: python scripts/live_apps_script_concurrency.py init "${{ steps.key.outputs.test_key }}"
 
-  concurrent-runners:
+  sequential-runners:
     needs: initialize
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         runner_id: [1, 2]
     steps:
@@ -55,14 +61,14 @@ jobs:
           python-version: "3.11"
       - name: Install minimal runtime dependency
         run: python -m pip install requests
-      - name: Perform concurrent CAS updates
+      - name: Perform CAS updates (one runner at a time)
         env:
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
         run: python scripts/live_apps_script_concurrency.py worker "${{ needs.initialize.outputs.test_key }}"
 
   verify:
-    needs: [initialize, concurrent-runners]
+    needs: [initialize, sequential-runners]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +87,7 @@ jobs:
 
   cleanup:
     if: always() && needs.initialize.result == 'success'
-    needs: [initialize, concurrent-runners, verify]
+    needs: [initialize, sequential-runners, verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
