@@ -2,7 +2,7 @@
 
 Date: 2026-11-29
 Branch: `work/phase-a-rca-01-hybrid-leases`
-Latest verified commit: `cd1ec6a8ed03777247d904225cb3e7acf14ad715`
+Latest implementation follow-up: `ed9135dd788441d2c44079a8c0e3fc8501161fb1` (CAS delete/recreate regression test); CI verification pending.
 
 ## Implemented
 
@@ -15,6 +15,7 @@ Latest verified commit: `cd1ec6a8ed03777247d904225cb3e7acf14ad715`
 - Added adapter-level atomic task updates and retry/lifecycle/recovery event updates.
 - Added the Apps Script persistence backend, including revision-aware reads and compare-and-set updates serialized by the Apps Script project's ScriptLock.
 - Updated AppsScriptStorage.atomic_update() to retry revision conflicts; PersistentTaskManager uses the adapter atomic-update method when available.
+- Follow-up hardening: Apps Script deletes now retain a tombstone and increment the revision instead of removing the row, preventing stale compare-and-set writers from succeeding after delete/recreate (ABA). A regression test covers this sequence.
 - Added/updated tests and documentation, including the live Apps Script concurrency workflow.
 
 ## GitHub Actions verification
@@ -36,6 +37,11 @@ Latest live Google Apps Script integration run:
 - Verification output: `PASS: two independent GitHub runners preserved all 20 increments.`
 
 This is a live integration test against the configured Apps Script Web App using two independent GitHub-hosted runners. It verifies the tested compare-and-set update path; it is not a general production load test.
+
+## Follow-up concurrency hardening
+
+- CAS delete now records a tombstone (`deleted` column) and increments the key revision. A subsequent CAS recreation must present that newer revision; stale snapshots are rejected.
+- The regression test for delete/recreate ABA was added after the earlier 225-test and 20/20 live checks. Its new CI run is pending, so those earlier counts do not include this follow-up test.
 
 ## Important concurrency boundaries
 
