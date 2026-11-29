@@ -1,6 +1,9 @@
 name: Phase A Live Google Sheets CAS Integration
 
 on:
+  push:
+    branches:
+      - work/phase-a-rca-01-hybrid-leases
   workflow_dispatch:
 
 permissions:
