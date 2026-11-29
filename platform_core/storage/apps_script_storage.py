@@ -35,7 +35,23 @@ class AppsScriptStorage:
             or not valid_deployment_path
             or parsed_url.fragment
         ):
-            raise ValueError("Invalid Google Apps Script URL")
+            # Emit only structural metadata. Never log the deployment ID,
+            # query string, token, or full secret URL.
+            safe_segments = []
+            for segment in parsed_url.path.strip("/").split("/"):
+                if segment in {"macros", "s", "u", "a", "exec"} or segment.isdigit():
+                    safe_segments.append(segment)
+                elif segment:
+                    safe_segments.append("<redacted>")
+            path_shape = "/" + "/".join(safe_segments)
+            raise ValueError(
+                "Invalid Google Apps Script URL "
+                f"(scheme={parsed_url.scheme or '<missing>'}, "
+                f"host={parsed_url.netloc or '<missing>'}, "
+                f"path_shape={path_shape or '<empty>'}, "
+                f"query_present={bool(parsed_url.query)}, "
+                f"fragment_present={bool(parsed_url.fragment)})"
+            )
 
         self.url = url
         self.token = token
