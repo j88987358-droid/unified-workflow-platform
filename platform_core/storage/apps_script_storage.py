@@ -7,7 +7,22 @@ class AppsScriptStorage:
         if not url or not token:
             raise ValueError("URL and token are required")
 
-        if not url.startswith("https://script.google.com/"):
+        # GitHub Actions secrets may contain accidental surrounding whitespace
+        # or copied quote characters. Normalize those without exposing the value.
+        url = str(url).strip()
+        if len(url) >= 2 and url[0] == url[-1] and url[0] in ("'", '"'):
+            url = url[1:-1].strip()
+
+        from urllib.parse import urlsplit
+        parsed_url = urlsplit(url)
+        if (
+            parsed_url.scheme != "https"
+            or parsed_url.netloc != "script.google.com"
+            or not parsed_url.path.startswith("/macros/s/")
+            or not parsed_url.path.endswith("/exec")
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
             raise ValueError("Invalid Google Apps Script URL")
 
         self.url = url
