@@ -14,13 +14,25 @@ class AppsScriptStorage:
             url = url[1:-1].strip()
 
         from urllib.parse import urlsplit
+        import re
+
         parsed_url = urlsplit(url)
+        # Google Apps Script deployments can use the standard consumer URL,
+        # the account-scoped URL, or the Google Workspace domain URL. Some
+        # copied deployment links also include a query string or trailing slash.
+        deployment_path = parsed_url.path.rstrip("/")
+        valid_deployment_path = any(
+            re.fullmatch(pattern, deployment_path)
+            for pattern in (
+                r"/macros/s/[^/]+/exec",
+                r"/macros/u/\\d+/s/[^/]+/exec",
+                r"/a/macros/[^/]+/[^/]+/exec",
+            )
+        )
         if (
             parsed_url.scheme != "https"
             or parsed_url.netloc != "script.google.com"
-            or not parsed_url.path.startswith("/macros/s/")
-            or not parsed_url.path.endswith("/exec")
-            or parsed_url.query
+            or not valid_deployment_path
             or parsed_url.fragment
         ):
             raise ValueError("Invalid Google Apps Script URL")
