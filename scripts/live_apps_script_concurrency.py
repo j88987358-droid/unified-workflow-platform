@@ -1,6 +1,14 @@
 """Live Apps Script CAS concurrency check used only by the gated GitHub Actions workflow."""
 import argparse
 import os
+import sys
+from pathlib import Path
+
+# Running this file directly puts scripts/ on sys.path, not the repository root.
+# Add the root explicitly so platform_core imports work on clean hosted runners.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from platform_core.storage.apps_script_storage import AppsScriptStorage
 
