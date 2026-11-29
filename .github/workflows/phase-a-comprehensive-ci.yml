@@ -52,6 +52,8 @@ jobs:
         run: python -m pytest -q --junitxml=python-test-results.xml
       - name: Compile all Python source files
         run: python -m compileall -q platform_core tests
+      - name: Compile live Google Sheets integration script
+        run: python -m py_compile scripts/live_apps_script_concurrency.py
 
       - name: Upload Python test report
         if: always()
