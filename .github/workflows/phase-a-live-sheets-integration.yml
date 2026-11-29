@@ -9,9 +9,10 @@ on:
 permissions:
   contents: read
 
-# Serialize all live Sheets integration runs for this branch.
+# Shared lock: only one workflow run in this repository may execute at a time.
+# The active run is never cancelled; GitHub retains only one pending run per group.
 concurrency:
-  group: phase-a-live-sheets-${{ github.ref }}
+  group: unified-workflow-platform-single-runner
   cancel-in-progress: false
 
 jobs:
