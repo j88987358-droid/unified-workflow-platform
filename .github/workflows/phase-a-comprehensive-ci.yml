@@ -24,9 +24,11 @@ on:
 permissions:
   contents: read
 
+# Shared lock: only one workflow run in this repository may execute at a time.
+# The active run is never cancelled; GitHub retains only one pending run per group.
 concurrency:
-  group: phase-a-comprehensive-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
 
 jobs:
   python-tests:
@@ -65,6 +67,7 @@ jobs:
           retention-days: 14
 
   apps-script-tests:
+    needs: python-tests
     name: Apps Script backend tests
     runs-on: ubuntu-latest
     steps:
@@ -78,6 +81,7 @@ jobs:
         run: node --test tests/apps_script_backend.test.js
 
   implementation-summary:
+    needs: apps-script-tests
     name: Implementation source integrity
     runs-on: ubuntu-latest
     steps:
