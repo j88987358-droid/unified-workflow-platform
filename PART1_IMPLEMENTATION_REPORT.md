@@ -1,38 +1,52 @@
-# Part 1 Implementation Progress — RCA-01
+# Part 1 Implementation Report — Phase A RCA-01
 
-Date: 2026-11-28
-Local branch: `work/phase-a-rca-01-hybrid-leases`
+Date: 2026-11-29
+Branch: `work/phase-a-rca-01-hybrid-leases`
+Latest verified commit: `cd1ec6a8ed03777247d904225cb3e7acf14ad715`
 
-## Implemented in this local workspace
+## Implemented
 
-- Added thread-safe, process-local `InMemoryStorage` with atomic updates and local lease acquire/heartbeat/check/inspect/release operations.
-- Added separate `task_storage` and `lease_storage` injection to `ArchitectureRuntime`, preserving the legacy `storage` argument.
-- Changed execution to acquire the lease before changing PENDING/RETRY tasks to RUNNING; lease acquisition failure leaves task state unchanged and returns `LEASE_UNAVAILABLE`.
-- Routed due retries through `ExecutionEngine` so retry tasks acquire leases before transition/execution.
-- Disabled direct Worker execution in `ExecutionOrchestrator`; it delegates to the injected `ExecutionEngine`.
-- Added authoritative lease inspection to `RecoveryController` and the Apps Script adapter/backend.
-- Added adapter-level atomic task mutations and retry/lifecycle/recovery event updates.
-- Added `requests` and `google-api-python-client` declarations to the main requirements; added `requests` to persistence requirements.
-- Integrated the supplied Apps Script backend and its Node contract tests.
+- Added thread-safe, process-local in-memory storage and lease operations.
+- Added separate task-storage and lease-storage injection to the runtime while preserving the legacy storage argument.
+- Enforced lease acquisition before PENDING/RETRY tasks transition to RUNNING.
+- Routed due retries through the ExecutionEngine lease path.
+- Delegated orchestrator execution to the injected ExecutionEngine rather than bypassing lease enforcement.
+- Added authoritative lease inspection for recovery.
+- Added adapter-level atomic task updates and retry/lifecycle/recovery event updates.
+- Added the Apps Script persistence backend, including revision-aware reads and compare-and-set updates serialized by the Apps Script project's ScriptLock.
+- Updated AppsScriptStorage.atomic_update() to retry revision conflicts; PersistentTaskManager uses the adapter atomic-update method when available.
+- Added/updated tests and documentation, including the live Apps Script concurrency workflow.
 
-## Verification
+## GitHub Actions verification
 
-- Python test suite: **213 passed, 0 failed**.
-- Apps Script backend Node tests: **6 passed, 0 failed**.
-- Concurrent two-runner duplicate-execution test: **10/10 repeated runs passed**.
-- Python AST parsing: **77 files parsed successfully**.
-- `git diff --check`: passed.
-- `run_platform.py`: startup, health report generation, checkpoint save and shutdown completed. The report is `DEGRADED` because no workers/components are registered in the empty startup demonstration.
+Latest comprehensive CI run:
+- Run: [46243911193](https://github.com/j88987358-droid/unified-workflow-platform/actions/runs/46243911193)
+- Python test suite: **225 passed**.
+- Apps Script backend Node tests: successful.
+- Source-integrity checks: successful.
+- Python compileall: successful.
 
-## Baseline comparison
+Latest live Google Apps Script integration run:
+- Run: [46243911165](https://github.com/j88987358-droid/unified-workflow-platform/actions/runs/46243911165)
+- initialize: success.
+- concurrent runner 1: success.
+- concurrent runner 2: success.
+- verify: success.
+- cleanup: success.
+- Verification output: `PASS: two independent GitHub runners preserved all 20 increments.`
 
-The uploaded main snapshot initially produced 182 passed and 6 failed in the full Python suite. The failures were execution paths blocked by missing local lease methods. The current local implementation and tests pass the full suite.
+This is a live integration test against the configured Apps Script Web App using two independent GitHub-hosted runners. It verifies the tested compare-and-set update path; it is not a general production load test.
 
-## Limitations not to overstate
+## Important concurrency boundaries
 
-- `GoogleSheetsStorage.atomic_update()` is serialized only among threads in one Python process and must not be used for multi-runner task-queue writes. For shared multi-runner task storage, use `AppsScriptStorage`: `get_versioned` plus `compare_and_set` are executed under the Apps Script project `ScriptLock`, and `AppsScriptStorage.atomic_update()` retries revision conflicts. `PersistentTaskManager` automatically uses this adapter method when present.
-- The Apps Script `ScriptLock` is scoped to one Apps Script project. Do not deploy multiple independent Apps Script projects against the same spreadsheet and expect cross-project serialization.
-- The Apps Script backend and compare-and-set contract are covered by local Node VM tests; they have not been deployed or tested against a live Google Spreadsheet/Web App. A live integration test with two independent runners remains required before claiming production multi-runner verification.
-- This environment does not have `google-auth` or `google-api-python-client` installed, so live Google Sheets adapter initialization was not tested. Both are declared in the requirements. `requests` is installed.
-- `pip check` reports an unrelated pre-existing environment conflict: `moviepy 2.2.1` requires `pillow<12`, while Pillow 12.3.0 is installed.
-- No changes were pushed to GitHub. `main` remains untouched; this is a local-only branch/workspace created from the uploaded snapshot.
+- `GoogleSheetsStorage.atomic_update()` is process-local only. Do not use it as a distributed lock or multi-runner task-queue concurrency mechanism.
+- For shared multi-runner task storage, use `AppsScriptStorage`: its `get_versioned` and `compare_and_set` operations are serialized by the Apps Script project's `ScriptLock`, with bounded revision-conflict retries.
+- Apps Script `ScriptLock` is scoped to one Apps Script project. Multiple independent Apps Script projects pointing at the same spreadsheet are not mutually serialized.
+- The live test validates 20 concurrent increments in the tested deployment. It does not establish production-scale throughput, uptime, or end-to-end worker/business workflow readiness.
+- A deployment configured to execute as the owner and accessible to anyone must keep token authentication enabled; protect the token as a GitHub secret and never expose it in logs.
+
+## Scope and repository safety
+
+- All implementation and verification work described here is on `work/phase-a-rca-01-hybrid-leases`.
+- No commit or merge to `main` was performed.
+- This report documents implementation and the CI/live integration evidence above; it does not claim production deployment of the entire platform or completion of later project parts.
