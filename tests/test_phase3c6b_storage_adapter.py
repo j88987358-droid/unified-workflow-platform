@@ -128,6 +128,24 @@ def test_constructor_rejects_invalid_url():
         )
 
 
+@pytest.mark.parametrize("url", [
+    " https://script.google.com/macros/s/test/exec ",
+    '"https://script.google.com/macros/s/test/exec"',
+    "'https://script.google.com/macros/s/test/exec'",
+])
+def test_constructor_normalizes_wrapped_apps_script_url(url):
+    storage = AppsScriptStorage(url, "test-token", session=FakeSession())
+    assert storage.url == "https://script.google.com/macros/s/test/exec"
+
+
+def test_constructor_rejects_non_deployment_apps_script_url():
+    with pytest.raises(ValueError, match="Invalid Google Apps Script URL"):
+        AppsScriptStorage(
+            "https://script.google.com/home",
+            "test-token"
+        )
+
+
 def test_health_check():
     storage = make_storage()
     assert storage.health_check() is True
