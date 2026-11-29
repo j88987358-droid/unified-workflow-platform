@@ -146,6 +146,17 @@ def test_constructor_rejects_non_deployment_apps_script_url():
         )
 
 
+@pytest.mark.parametrize("url", [
+    "https://script.google.com/macros/s/test/exec/",
+    "https://script.google.com/macros/s/test/exec?usp=sharing",
+    "https://script.google.com/macros/u/0/s/test/exec",
+    "https://script.google.com/a/macros/example.com/test/exec",
+])
+def test_constructor_accepts_supported_apps_script_deployment_url_variants(url):
+    storage = AppsScriptStorage(url, "test-token", session=FakeSession())
+    assert storage.url == url
+
+
 def test_health_check():
     storage = make_storage()
     assert storage.health_check() is True
