@@ -56,7 +56,7 @@ function getValue_(ss, key) {
 
 function getVersionedValue_(ss, key) {
   requireString_(key, 'key');
-  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision']);
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var row = findRow_(sheet, 1, String(key));
   if (!row) return { success: true, found: false, value: null, revision: 0 };
   var values = sheet.getRange(row, 2, 1, 4).getValues()[0];
@@ -69,21 +69,21 @@ function compareAndSetValue_(ss, body) {
   if (body.expected_revision === undefined || body.new_value === undefined) throw new Error('expected_revision and new_value are required');
   var expected = Number(body.expected_revision);
   if (!isFinite(expected) || expected < 0 || Math.floor(expected) !== expected) throw new Error('expected_revision must be a non-negative integer');
-  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision']);
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var key = String(body.key);
   var row = findRow_(sheet, 1, key);
   var currentRevision = row ? Number(sheet.getRange(row, 4).getValue() || 0) : 0;
   if (currentRevision !== expected) return { success: true, updated: false, conflict: true, revision: currentRevision };
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   var nextRevision = currentRevision + 1;
-  sheet.getRange(row, 1, 1, 4).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
+  sheet.getRange(row, 1, 1, 5).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
   return { success: true, updated: true, revision: nextRevision };
 }
 
 function setValue_(ss, key, value) {
   requireString_(key, 'key');
   if (value === undefined) throw new Error('value is required');
-  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision']);
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var row = findRow_(sheet, 1, String(key));
   var revision = row ? Number(sheet.getRange(row, 4).getValue() || 0) + 1 : 1;
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
@@ -95,7 +95,7 @@ function setValue_(ss, key, value) {
 
 function deleteValue_(ss, key) {
   requireString_(key, 'key');
-  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at']);
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var row = findRow_(sheet, 1, String(key));
   var wasPresent = !!row && sheet.getRange(row, 5).getValue() !== true;
   if (wasPresent) {
