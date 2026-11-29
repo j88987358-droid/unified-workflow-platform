@@ -25,7 +25,7 @@ class AppsScriptStorage:
             re.fullmatch(pattern, deployment_path)
             for pattern in (
                 r"/macros/s/[^/]+/exec",
-                r"/macros/u/\\d+/s/[^/]+/exec",
+                r"/macros/u/\d+/s/[^/]+/exec",
                 r"/a/macros/[^/]+/[^/]+/exec",
             )
         )
