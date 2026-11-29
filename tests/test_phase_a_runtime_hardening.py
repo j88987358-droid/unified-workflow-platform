@@ -369,3 +369,55 @@ def test_runtime_rejects_lease_adapter_without_authoritative_inspection():
     )
     with pytest.raises(RuntimeError, match="lease_inspect"):
         runtime.initialize()
+
+
+
+def test_single_runner_recovery_retries_stale_task_after_lease_expires():
+    storage, manager, lifecycle, retry, engine = make_engine()
+    task = manager.create_task("demo")
+    lifecycle.mark_running(task["task_id"])
+
+    recovery_time = datetime.now(timezone.utc) + timedelta(hours=1)
+    lease_storage = FakeLeaseStorage({"success": True, "active": False})
+    retry.clock = lambda: recovery_time
+    recovery = RecoveryController(
+        manager,
+        lifecycle,
+        retry,
+        stale_after_seconds=1,
+        clock=lambda: recovery_time,
+        lease_storage=lease_storage,
+    )
+
+    result = recovery.recover_task(task["task_id"])
+
+    assert result["status"] == "RETRY"
+    assert manager.get_task(task["task_id"])["status"] == "RETRY"
+    history = recovery.get_recovery_history(task["task_id"])
+    assert [event["event_type"] for event in history] == [
+        "RECOVERY_STARTED",
+        "RECOVERY_COMPLETED",
+    ]
+    # A second recovery pass must not process the same task again.
+    assert recovery.recover_task(task["task_id"]) is None
+
+
+def test_recovery_does_not_touch_stale_task_while_lease_is_active():
+    storage, manager, lifecycle, retry, engine = make_engine()
+    task = manager.create_task("demo")
+    lifecycle.mark_running(task["task_id"])
+
+    recovery_time = datetime.now(timezone.utc) + timedelta(hours=1)
+    lease_storage = FakeLeaseStorage({"success": True, "active": True})
+    recovery = RecoveryController(
+        manager,
+        lifecycle,
+        retry,
+        stale_after_seconds=1,
+        clock=lambda: recovery_time,
+        lease_storage=lease_storage,
+    )
+
+    assert recovery.recover_task(task["task_id"]) is None
+    assert manager.get_task(task["task_id"])["status"] == "RUNNING"
+    assert recovery.get_recovery_history(task["task_id"]) == []
