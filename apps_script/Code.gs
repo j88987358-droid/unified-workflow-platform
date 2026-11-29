@@ -47,9 +47,9 @@ function dispatch_(ss, body) {
 
 function getValue_(ss, key) {
   requireString_(key, 'key');
-  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision']);
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var row = findRow_(sheet, 1, String(key));
-  if (!row) return { success: true, found: false, value: null };
+  if (!row || sheet.getRange(row, 5).getValue() === true) return { success: true, found: false, value: null };
   var raw = sheet.getRange(row, 2).getValue();
   return { success: true, found: true, value: JSON.parse(String(raw)) };
 }
@@ -59,8 +59,9 @@ function getVersionedValue_(ss, key) {
   var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision']);
   var row = findRow_(sheet, 1, String(key));
   if (!row) return { success: true, found: false, value: null, revision: 0 };
-  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
-  return { success: true, found: true, value: JSON.parse(String(values[0])), revision: Number(values[2] || 0) };
+  var values = sheet.getRange(row, 2, 1, 4).getValues()[0];
+  var deleted = values[3] === true;
+  return { success: true, found: !deleted, value: deleted ? null : JSON.parse(String(values[0])), revision: Number(values[2] || 0) };
 }
 
 function compareAndSetValue_(ss, body) {
@@ -75,7 +76,7 @@ function compareAndSetValue_(ss, body) {
   if (currentRevision !== expected) return { success: true, updated: false, conflict: true, revision: currentRevision };
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   var nextRevision = currentRevision + 1;
-  sheet.getRange(row, 1, 1, 4).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision]]);
+  sheet.getRange(row, 1, 1, 4).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
   return { success: true, updated: true, revision: nextRevision };
 }
 
@@ -86,8 +87,8 @@ function setValue_(ss, key, value) {
   var row = findRow_(sheet, 1, String(key));
   var revision = row ? Number(sheet.getRange(row, 4).getValue() || 0) + 1 : 1;
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
-  sheet.getRange(row, 1, 1, 4).setValues([[
-    String(key), JSON.stringify(value), new Date().toISOString(), revision
+  sheet.getRange(row, 1, 1, 5).setValues([[
+    String(key), JSON.stringify(value), new Date().toISOString(), revision, false
   ]]);
   return { success: true, action: 'SET', key: String(key), revision: revision };
 }
@@ -96,8 +97,12 @@ function deleteValue_(ss, key) {
   requireString_(key, 'key');
   var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at']);
   var row = findRow_(sheet, 1, String(key));
-  if (row) sheet.deleteRow(row);
-  return { success: true, action: 'DELETE', key: String(key), deleted: !!row };
+  var wasPresent = !!row && sheet.getRange(row, 5).getValue() !== true;
+  if (wasPresent) {
+    var revision = Number(sheet.getRange(row, 4).getValue() || 0) + 1;
+    sheet.getRange(row, 2, 1, 4).setValues([[null, new Date().toISOString(), revision, true]]);
+  }
+  return { success: true, action: 'DELETE', key: String(key), deleted: wasPresent };
 }
 
 function leaseStart_(ss, body) {
@@ -189,7 +194,10 @@ function leaseSheet_(ss) {
 function ensureSheet_(ss, name, headers) {
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-  else if (name === 'Persistence' && !sheet.getRange(1, 4).getValue()) sheet.getRange(1, 4).setValue('revision');
+  else if (name === 'Persistence') {
+    if (!sheet.getRange(1, 4).getValue()) sheet.getRange(1, 4).setValue('revision');
+    if (!sheet.getRange(1, 5).getValue()) sheet.getRange(1, 5).setValue('deleted');
+  }
   return sheet;
 }
 
