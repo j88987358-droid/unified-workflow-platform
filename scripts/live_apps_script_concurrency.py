@@ -1,6 +1,7 @@
 """Live Apps Script CAS concurrency check used only by the gated GitHub Actions workflow."""
 import argparse
 import os
+
 from platform_core.storage.apps_script_storage import AppsScriptStorage
 
 INCREMENTS_PER_RUNNER = 10
@@ -32,14 +33,18 @@ def main():
                 max_retries=100,
             )
         print(f"Runner completed {INCREMENTS_PER_RUNNER} increments.")
-    else:
+    elif args.mode == "verify":
         current = adapter.get(args.key)
         actual = int((current or {}).get("count", -1))
         expected = 2 * INCREMENTS_PER_RUNNER
         if actual != expected:
-            raise SystemExit(f"CAS concurrency check failed: expected {expected}, got {actual}")
-        print(f"PASS: two independent GitHub runners preserved all {expected} increments.")
-
+            raise SystemExit(
+                f"CAS concurrency check failed: expected {expected}, got {actual}"
+            )
+        print(
+            "PASS: two independent GitHub runners preserved "
+            f"all {expected} increments."
+        )
     elif args.mode == "cleanup":
         adapter.delete(args.key)
         print("Live-CAS test key cleanup requested.")
