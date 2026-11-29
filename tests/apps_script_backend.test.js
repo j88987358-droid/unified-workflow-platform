@@ -109,3 +109,21 @@ test('compare-and-set advances revision for each successful write', () => {
   assert.equal(call('compare_and_set', { key: 'revision-key', expected_revision: 0, new_value: 1 }).revision, 1);
   assert.equal(call('compare_and_set', { key: 'revision-key', expected_revision: 1, new_value: 2 }).revision, 2);
 });
+
+test('delete preserves the CAS revision and stale writers cannot recreate a deleted key', () => {
+  assert.equal(call('compare_and_set', { key: 'aba-key', expected_revision: 0, new_value: { count: 1 } }).revision, 1);
+  const staleSnapshot = call('get_versioned', { key: 'aba-key' });
+  assert.equal(staleSnapshot.revision, 1);
+  assert.equal(call('delete', { key: 'aba-key' }).deleted, true);
+  const afterDelete = call('get_versioned', { key: 'aba-key' });
+  assert.equal(afterDelete.found, false);
+  assert.equal(afterDelete.revision, 2);
+  const staleWrite = call('compare_and_set', { key: 'aba-key', expected_revision: staleSnapshot.revision, new_value: { count: 99 } });
+  assert.equal(staleWrite.updated, false);
+  assert.equal(staleWrite.conflict, true);
+  assert.equal(call('get', { key: 'aba-key' }).found, false);
+  const recreated = call('compare_and_set', { key: 'aba-key', expected_revision: 2, new_value: { count: 3 } });
+  assert.equal(recreated.updated, true);
+  assert.equal(recreated.revision, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(call('get', { key: 'aba-key' }).value)), { count: 3 });
+});
