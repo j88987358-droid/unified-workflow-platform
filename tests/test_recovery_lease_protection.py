@@ -216,3 +216,154 @@ def test_active_lease_prevents_recover_task():
 
     assert lifecycle.failed_tasks == []
     assert retry.handled_tasks == []
+
+
+class FakeDistributedLeaseStorage:
+    def __init__(self, start_result=None, start_error=None, on_start=None):
+        self.start_result = start_result or {
+            "success": True,
+            "valid": True,
+        }
+        self.start_error = start_error
+        self.on_start = on_start
+        self.start_calls = []
+        self.release_calls = []
+
+    def lease_inspect(self, task_id):
+        return {"success": True, "active": False}
+
+    def lease_start(self, task_id, owner, lease_seconds=180):
+        self.start_calls.append({
+            "task_id": task_id,
+            "owner": owner,
+            "lease_seconds": lease_seconds,
+        })
+        if self.start_error:
+            raise self.start_error
+        if self.on_start:
+            self.on_start()
+        if self.start_result.get("success") is not True:
+            raise RuntimeError(self.start_result.get("error", "LEASE_START_FAILED"))
+        return self.start_result
+
+    def lease_release(self, task_id, owner, lease_seconds=180):
+        self.release_calls.append({
+            "task_id": task_id,
+            "owner": owner,
+            "lease_seconds": lease_seconds,
+        })
+        return {"success": True, "released": True}
+
+
+class SuccessfulRetryController:
+    def __init__(self):
+        self.handled_tasks = []
+
+    def handle_failure(self, task_id, error=None):
+        self.handled_tasks.append(task_id)
+        return {
+            "task_id": task_id,
+            "status": "RETRY",
+            "retry_count": 1,
+        }
+
+
+def make_controller_with_lease(task, lease_storage):
+    now = datetime(
+        2026, 11, 26, 12, 0, 0,
+        tzinfo=timezone.utc
+    )
+    task_manager = FakeTaskManager([task])
+    lifecycle = FakeLifecycleManager(task_manager)
+    retry = SuccessfulRetryController()
+    controller = RecoveryController(
+        task_manager=task_manager,
+        lifecycle_manager=lifecycle,
+        retry_controller=retry,
+        stale_after_seconds=900,
+        clock=lambda: now,
+        lease_storage=lease_storage,
+    )
+    return controller, task_manager, lifecycle, retry
+
+
+def test_recovery_lease_acquisition_failure_does_not_mutate_task():
+    task = make_stale_task()
+    lease = FakeDistributedLeaseStorage(
+        start_result={"success": False, "error": "LEASE_ALREADY_HELD"}
+    )
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    result = controller.recover_task("task-001")
+
+    assert result is None
+    assert task_manager.get_task("task-001")["status"] == "RUNNING"
+    assert lifecycle.failed_tasks == []
+    assert retry.handled_tasks == []
+    assert lease.release_calls == []
+
+
+def test_recovery_lease_backend_exception_fails_closed():
+    task = make_stale_task()
+    lease = FakeDistributedLeaseStorage(
+        start_error=RuntimeError("temporary backend failure")
+    )
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    result = controller.recover_task("task-001")
+
+    assert result is None
+    assert task_manager.get_task("task-001")["status"] == "RUNNING"
+    assert lifecycle.failed_tasks == []
+    assert retry.handled_tasks == []
+    assert lease.release_calls == []
+
+
+def test_recovery_refetches_task_after_acquiring_lease():
+    task = make_stale_task()
+
+    def complete_task_before_refetch():
+        task["status"] = "COMPLETED"
+
+    lease = FakeDistributedLeaseStorage(on_start=complete_task_before_refetch)
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    result = controller.recover_task("task-001")
+
+    assert result is None
+    assert task_manager.get_task("task-001")["status"] == "COMPLETED"
+    assert lifecycle.failed_tasks == []
+    assert retry.handled_tasks == []
+    assert len(lease.release_calls) == 1
+
+
+def test_successful_recovery_releases_only_its_acquired_lease():
+    task = make_stale_task()
+    lease = FakeDistributedLeaseStorage()
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    result = controller.recover_task("task-001")
+
+    assert result["status"] == "RETRY"
+    assert task_manager.get_task("task-001")["status"] == "FAILED"
+    assert lifecycle.failed_tasks == ["task-001"]
+    assert retry.handled_tasks == ["task-001"]
+    assert len(lease.start_calls) == 1
+    assert len(lease.release_calls) == 1
+    assert lease.release_calls[0]["task_id"] == "task-001"
+    assert lease.release_calls[0]["owner"] == lease.start_calls[0]["owner"]
+    assert lease.release_calls[0]["lease_seconds"] == 60
+
+
+def test_lease_inspection_backend_error_fails_closed_for_stale_scan():
+    task = make_stale_task()
+
+    class BrokenInspectLeaseStorage(FakeDistributedLeaseStorage):
+        def lease_inspect(self, task_id):
+            raise RuntimeError("inspection unavailable")
+
+    lease = BrokenInspectLeaseStorage()
+    controller, *_ = make_controller_with_lease(task, lease)
+
+    assert controller.is_stale(task) is False
+    assert controller.find_stale_tasks() == []
