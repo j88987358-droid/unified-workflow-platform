@@ -1,3 +1,6 @@
+import os
+import time
+
 import requests
 
 
@@ -72,6 +75,7 @@ class AppsScriptStorage:
 
         payload.update(extra)
 
+        started = time.monotonic()
         try:
             response = self.session.post(
                 self.url,
@@ -82,8 +86,12 @@ class AppsScriptStorage:
 
             response.raise_for_status()
             result = response.json()
+            if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                print(f"Apps Script action={action} elapsed={time.monotonic() - started:.2f}s")
 
         except requests.RequestException as exc:
+            if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                print(f"Apps Script action={action} failed_after={time.monotonic() - started:.2f}s error_type={type(exc).__name__}")
             raise RuntimeError(
                 f"Storage network error: {exc}"
             ) from exc
