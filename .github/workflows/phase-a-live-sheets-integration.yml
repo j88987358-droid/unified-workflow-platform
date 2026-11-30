@@ -66,6 +66,7 @@ jobs:
         env:
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+          UWP_STORAGE_DIAGNOSTICS: "true"
         run: python scripts/live_apps_script_concurrency.py worker "${{ needs.initialize.outputs.test_key }}"
 
   verify:
