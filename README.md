@@ -70,6 +70,13 @@ Development Status
 ## Hybrid storage and execution lease notes
 
 - Local development uses `InMemoryStorage` for task persistence and process-local leases.
-- Production runtime should inject a Google Sheets task store and a shared `AppsScriptStorage` lease adapter separately.
+- Production runtime uses one shared `AppsScriptStorage` adapter for persistent task state, task leases, the platform-wide Runner lease, and monitoring-record upserts.
 - The Apps Script backend serializes its own requests with `LockService.getScriptLock()`; deploy one Apps Script project for the shared spreadsheet/lease namespace.
 - `GoogleSheetsStorage.atomic_update()` serializes threads only within one Python process. It is not a distributed transaction across independent runners. The shared lease prevents duplicate execution of the same task, but it does not make the entire Google Sheets task collection safe for concurrent multi-runner writes. Do not claim full multi-runner persistence safety until a distributed transactional task-store adapter is added and verified.
+
+
+## Runner lease and monitoring persistence
+
+- `RunnerLease` is a global, expiring lease with a monotonic fencing token. Runtime startup must acquire it before initializing work; heartbeats keep it alive and shutdown releases it.
+- `MonitoredItems` stores normalized source + source ID records, including raw post data, source URL, timestamps, and processing state. Repeated source IDs update the existing record rather than creating duplicates.
+- `AnalysisResults` stores analysis separately from raw collected items. These adapters are persistence foundations only; collectors, analysis workers, 5–6 hour handoff, and automatic successor workflow still require implementation and verification.
