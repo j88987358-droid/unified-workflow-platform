@@ -8,21 +8,29 @@
  */
 function doPost(e) {
   var lock = LockService.getScriptLock();
+  var requestStartedAt = Date.now();
+  var lockWaitMs = null;
+  var action = 'unknown';
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
+    action = String(body.action || 'unknown');
     if (!expectedToken || !constantTimeEquals_(String(body.token || ''), expectedToken)) {
       return json_({ success: false, error: 'UNAUTHORIZED' });
     }
 
     lock.waitLock(30000);
+    lockWaitMs = Date.now() - requestStartedAt;
+    var dispatchStartedAt = Date.now();
     var spreadsheetId = props.getProperty('UWP_SPREADSHEET_ID');
     if (!spreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
     var ss = SpreadsheetApp.openById(spreadsheetId);
     var result = dispatch_(ss, body);
+    console.log(JSON.stringify({event: 'uwp_api_request', action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
     return json_(result);
   } catch (err) {
+    console.log(JSON.stringify({event: 'uwp_api_request_failed', action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
     return json_({ success: false, error: safeError_(err) });
   } finally {
     try { if (lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
