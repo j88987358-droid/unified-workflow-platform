@@ -42,6 +42,12 @@ function dispatch_(ss, body) {
   if (action === 'lease_check') return leaseCheck_(ss, body);
   if (action === 'lease_inspect') return leaseInspect_(ss, body);
   if (action === 'lease_release') return leaseRelease_(ss, body);
+  if (action === 'runner_lease_acquire') return runnerLeaseAcquire_(ss, body);
+  if (action === 'runner_lease_heartbeat') return runnerLeaseHeartbeat_(ss, body);
+  if (action === 'runner_lease_check') return runnerLeaseCheck_(ss, body);
+  if (action === 'runner_lease_release') return runnerLeaseRelease_(ss, body);
+  if (action === 'monitor_upsert') return monitorUpsert_(ss, body);
+  if (action === 'monitor_analysis_upsert') return monitorAnalysisUpsert_(ss, body);
   return { success: false, error: 'UNKNOWN_ACTION' };
 }
 
@@ -177,6 +183,100 @@ function leaseRelease_(ss, body) {
   if (owner !== p.owner) return { success: false, error: 'LEASE_OWNER_MISMATCH' };
   sheet.deleteRow(row);
   return { success: true, released: true };
+}
+
+function runnerLeaseParams_(body) {
+  requireString_(body.owner, 'owner');
+  var seconds = Number(body.lease_seconds || 180);
+  if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
+  var token = Number(body.fencing_token);
+  if (body.fencing_token !== undefined && (!isFinite(token) || token < 1 || Math.floor(token) !== token)) throw new Error('fencing_token must be a positive integer');
+  return { owner: String(body.owner), seconds: Math.floor(seconds), fencingToken: token };
+}
+
+function runnerLeaseSheet_(ss) {
+  return ensureSheet_(ss, 'RunnerLease', ['lease_key', 'owner', 'expires_at_ms', 'fencing_token', 'updated_at']);
+}
+
+function runnerLeaseAcquire_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  var now = Date.now();
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  var owner = String(values[0] || '');
+  var expires = Number(values[1] || 0);
+  var fencing = Number(values[2] || 0);
+  if (expires > now && owner && owner !== p.owner) {
+    return { success: true, acquired: false, error: 'RUNNER_LEASE_ALREADY_HELD', expires_at: expires };
+  }
+  if (expires > now && owner === p.owner) {
+    return { success: true, acquired: true, owner: owner, fencing_token: fencing, expires_at: expires };
+  }
+  fencing += 1;
+  var expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 1, 1, 5).setValues([['platform', p.owner, expiry, fencing, new Date(now).toISOString()]]);
+  return { success: true, acquired: true, owner: p.owner, fencing_token: fencing, expires_at: expiry };
+}
+
+function runnerLeaseHeartbeat_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  if (String(values[0]) !== p.owner || Number(values[2]) !== p.fencingToken) return { success: true, valid: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
+  if (Number(values[1]) <= Date.now()) return { success: true, valid: false, error: 'RUNNER_LEASE_EXPIRED' };
+  var now = Date.now(), expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 3, 1, 2).setValues([[expiry, p.fencingToken]]);
+  sheet.getRange(row, 5).setValue(new Date(now).toISOString());
+  return { success: true, valid: true, expires_at: expiry, fencing_token: p.fencingToken };
+}
+
+function runnerLeaseCheck_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  var valid = String(values[0]) === p.owner && Number(values[2]) === p.fencingToken && Number(values[1]) > Date.now();
+  return { success: true, valid: valid, expires_at: Number(values[1]) };
+}
+
+function runnerLeaseRelease_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, released: false };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  if (String(values[0]) !== p.owner || Number(values[2]) !== p.fencingToken) return { success: true, released: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
+  sheet.getRange(row, 2, 1, 2).setValues([['', 0]]);
+  sheet.getRange(row, 5).setValue(new Date().toISOString());
+  return { success: true, released: true };
+}
+
+function monitorUpsert_(ss, body) {
+  return monitorRecordUpsert_(ss, body, 'MonitoredItems', 'source', 'source_id');
+}
+
+function monitorAnalysisUpsert_(ss, body) {
+  return monitorRecordUpsert_(ss, body, 'AnalysisResults', 'source', 'source_id');
+}
+
+function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
+  var record = body.record;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('record must be an object');
+  requireString_(record[sourceField], sourceField);
+  requireString_(record[idField], idField);
+  var source = String(record[sourceField]).trim().toLowerCase();
+  var sourceId = String(record[idField]).trim();
+  var sheet = ensureSheet_(ss, sheetName, ['record_key', 'source', 'source_id', 'record_json', 'updated_at']);
+  var key = source + ':' + sourceId;
+  var row = findRow_(sheet, 1, key);
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  sheet.getRange(row, 1, 1, 5).setValues([[key, source, sourceId, JSON.stringify(record), new Date().toISOString()]]);
+  return { success: true, inserted: row === sheet.getLastRow(), record_key: key, sheet: sheetName };
 }
 
 function leaseParams_(body) {
