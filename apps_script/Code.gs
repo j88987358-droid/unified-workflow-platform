@@ -274,9 +274,10 @@ function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
   var sheet = ensureSheet_(ss, sheetName, ['record_key', 'source', 'source_id', 'record_json', 'updated_at']);
   var key = source + ':' + sourceId;
   var row = findRow_(sheet, 1, key);
+  var inserted = !row;
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   sheet.getRange(row, 1, 1, 5).setValues([[key, source, sourceId, JSON.stringify(record), new Date().toISOString()]]);
-  return { success: true, inserted: row === sheet.getLastRow(), record_key: key, sheet: sheetName };
+  return { success: true, inserted: inserted, record_key: key, sheet: sheetName };
 }
 
 function leaseParams_(body) {
