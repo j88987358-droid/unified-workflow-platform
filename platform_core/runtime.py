@@ -61,6 +61,57 @@ class ArchitectureRuntime:
 
         self.initialized = False
 
+    @classmethod
+    def from_environment(cls):
+        """Build a runtime using shared Apps Script storage in GitHub Actions.
+
+        Local development remains backward-compatible and uses InMemoryStorage.
+        GitHub Actions defaults to production storage so a missing secret cannot
+        silently turn a hosted run into an ephemeral in-memory run.
+        """
+        configured_mode = os.environ.get("UWP_STORAGE_MODE")
+        if configured_mode:
+            mode = configured_mode.strip().lower()
+        else:
+            mode = (
+                "production"
+                if os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+                else "local"
+            )
+
+        if mode in {"local", "memory", "in_memory"}:
+            return cls()
+
+        if mode not in {"production", "apps_script"}:
+            raise RuntimeError(
+                "Invalid UWP_STORAGE_MODE. Use local or production."
+            )
+
+        url = os.environ.get("GOOGLE_APPS_SCRIPT_URL", "").strip()
+        token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
+        if not url or not token:
+            raise RuntimeError(
+                "Production storage configuration is incomplete: "
+                "GOOGLE_APPS_SCRIPT_URL and GOOGLE_APPS_SCRIPT_TOKEN are required."
+            )
+
+        from platform_core.storage.apps_script_storage import AppsScriptStorage
+
+        try:
+            shared_storage = AppsScriptStorage(url=url, token=token)
+            if shared_storage.health_check() is not True:
+                raise RuntimeError("Storage health check did not confirm CONNECTED")
+        except Exception:
+            # Do not propagate adapter exceptions that may contain secret URLs.
+            raise RuntimeError(
+                "Production Apps Script storage is unavailable or misconfigured."
+            ) from None
+
+        return cls(
+            task_storage=shared_storage,
+            lease_storage=shared_storage,
+        )
+
     def _create_lease_manager(self):
         run_id = os.environ.get(
             "GITHUB_RUN_ID",
