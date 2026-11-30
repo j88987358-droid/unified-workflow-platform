@@ -195,3 +195,34 @@ class AppsScriptStorage:
             "lease_inspect",
             task_id=task_id,
         )
+
+    # Global runner lease operations. The Apps Script ScriptLock makes each
+    # transition atomic across all clients using this deployment.
+    def runner_lease_acquire(self, owner, lease_seconds=180):
+        return self._request(
+            "runner_lease_acquire", owner=owner, lease_seconds=lease_seconds
+        )
+
+    def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+        return self._request(
+            "runner_lease_heartbeat", owner=owner,
+            fencing_token=fencing_token, lease_seconds=lease_seconds,
+        )
+
+    def runner_lease_check(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_check", owner=owner, fencing_token=fencing_token,
+        )
+
+    def runner_lease_release(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_release", owner=owner, fencing_token=fencing_token,
+        )
+
+    # Durable monitoring records. The Apps Script backend performs each
+    # upsert under ScriptLock and keys records by normalized source + source_id.
+    def monitor_upsert(self, record):
+        return self._request("monitor_upsert", record=record)
+
+    def monitor_analysis_upsert(self, record):
+        return self._request("monitor_analysis_upsert", record=record)
