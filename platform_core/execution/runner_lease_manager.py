@@ -92,10 +92,11 @@ class RunnerLeaseManager:
             if self._thread.is_alive():
                 raise RuntimeError("Global runner lease heartbeat did not stop safely")
         self._started = False
-        if self._error is not None:
-            raise RuntimeError("Global runner lease heartbeat failed") from self._error
+        heartbeat_error = self._error
         result = self.storage.runner_lease_release(self.owner, self.fencing_token)
         self.fencing_token = None
+        if heartbeat_error is not None:
+            raise RuntimeError("Global runner lease heartbeat failed") from heartbeat_error
         return result
 
     def __enter__(self):
