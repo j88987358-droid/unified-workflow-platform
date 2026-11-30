@@ -169,7 +169,11 @@ class InMemoryStorage(BaseStorage):
         with self._lock:
             current = self.data.get("__global_runner_lease__")
             if current and current["owner"] == owner and current["fencing_token"] == fencing_token:
-                self.data.pop("__global_runner_lease__", None)
+                # Keep the fencing generation after release. Deleting the record
+                # would let the next runner reuse an old token and weaken stale
+                # runner protection.
+                current["owner"] = ""
+                current["expires_at"] = 0
                 return {"success": True, "released": True}
             return {"success": True, "released": False}
 
