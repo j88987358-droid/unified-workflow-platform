@@ -53,7 +53,18 @@ Development Principles
 
 Development Status
 
-Phase 1: Foundation Setup — In Progress
+- Phase 0 repository audit and Git hygiene cleanup: Completed.
+- Phase 0 workflow safety remediation: Pending; legacy workflows with repository write/commit/push behavior must not be run until reviewed and refactored.
+- Phase 1 foundation implementation: In Progress.
+- Production readiness: Not yet achieved; see the hybrid storage limitations below.
+
+## Phase 0 audit notes
+
+- Removed tracked Python bytecode caches; generated `.pyc` files are ignored by Git.
+- Renamed the root ignore file to `.gitignore`.
+- Removed the root duplicate of `.github/workflows/phase3b-plugin-loader.yml`.
+- The legacy workflow set still contains repository write/commit/push behavior. In particular, `.github/workflows/setup.yml` explicitly checks out and pushes to `main`; do not dispatch it. Workflow refactoring and branch-safety enforcement remain pending.
+- Dependency declarations were reviewed but not normalized: a lockfile and tested dependency matrix are still needed.
 
 
 ## Hybrid storage and execution lease notes
