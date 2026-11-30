@@ -15,6 +15,7 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 
 from platform_core.execution.execution_engine import ExecutionEngine
 from platform_core.execution.lease_manager import ExecutionLeaseManager
+from platform_core.execution.runner_lease_manager import RunnerLeaseManager
 
 
 class WorkerHealthProbe:
@@ -60,6 +61,7 @@ class ArchitectureRuntime:
             self.lease_storage = lease_storage
 
         self.initialized = False
+        self.runner_lease_manager = None
 
     @classmethod
     def from_environment(cls):
@@ -159,9 +161,27 @@ class ArchitectureRuntime:
                 + ", ".join(missing_lease_methods)
             )
 
-        self.components = ArchitectureInitializer().initialize(
-            task_storage=self.task_storage
+        run_id = os.environ.get("GITHUB_RUN_ID", "local")
+        run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+        runner_owner = f"runner-{run_id}-attempt-{run_attempt}-{uuid.uuid4().hex}"
+        self.runner_lease_manager = RunnerLeaseManager(
+            storage=self.lease_storage,
+            lease_seconds=180,
+            heartbeat_interval=60,
+            owner=runner_owner,
         )
+        # Acquire the platform-wide lease before initializing workers or
+        # allowing this process to begin platform work.
+        self.runner_lease_manager.acquire()
+
+        try:
+            self.components = ArchitectureInitializer().initialize(
+                task_storage=self.task_storage
+            )
+        except Exception:
+            self.runner_lease_manager.release()
+            self.runner_lease_manager = None
+            raise
 
         self.worker_registry = self.components[
             "worker_registry"
@@ -323,20 +343,23 @@ class ArchitectureRuntime:
         return self.reporter.generate(results)
 
     def shutdown(self):
-        if not self.initialized:
-            return
+        try:
+            if self.initialized:
+                self.save_state()
 
-        self.save_state()
-
-        for worker_id in list(
-            self.worker_manager.workers.keys()
-        ):
-            if self.worker_manager.status.get(
-                worker_id
-            ) == "READY":
-                self.worker_manager.stop(worker_id)
-
-        self.initialized = False
+                for worker_id in list(
+                    self.worker_manager.workers.keys()
+                ):
+                    if self.worker_manager.status.get(
+                        worker_id
+                    ) == "READY":
+                        self.worker_manager.stop(worker_id)
+        finally:
+            self.initialized = False
+            if self.runner_lease_manager is not None:
+                manager = self.runner_lease_manager
+                self.runner_lease_manager = None
+                manager.release()
 
     def _require_initialized(self):
         if not self.initialized:
