@@ -2,6 +2,7 @@ import subprocess
 
 import pytest
 
+import scripts.run_runner_session as runner_session
 from scripts.run_runner_session import _dispatch_successor
 
 
@@ -10,7 +11,7 @@ def test_successor_dispatch_retries_then_succeeds(monkeypatch):
     monkeypatch.setenv("UWP_RUNNER_REF", "work/phase-a-rca-01-hybrid-leases")
     outcomes = [
         subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="temporary API error"),
-        subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\n", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\\n", stderr=""),
     ]
     calls = []
     delays = []
@@ -62,3 +63,75 @@ def test_successor_dispatch_failure_preserves_recovery_message():
 def test_successor_dispatch_rejects_zero_attempts():
     with pytest.raises(ValueError, match="at least 1"):
         _dispatch_successor(max_attempts=0)
+
+
+class FakeTaskManager:
+    def __init__(self, pending):
+        self.pending = pending
+
+    def list_tasks(self, status):
+        return [{"task_id": "pending-task"}] if status == "PENDING" and self.pending else []
+
+
+class FakeRuntime:
+    def __init__(self, pending, events):
+        self.task_manager = FakeTaskManager(pending)
+        self.events = events
+
+    @classmethod
+    def from_environment(cls):
+        return cls(pending=True, events=[])
+
+    def initialize(self):
+        self.events.append("initialize")
+
+    def run_once(self):
+        self.events.append("run_once")
+        return {"handoff_required": True, "execution_results": {}}
+
+    def shutdown(self):
+        self.events.append("shutdown")
+
+
+class FakeRegistrar:
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    def register_all(self, context):
+        return {"workers": {"demo": object()}, "worker_count": 1}
+
+
+def test_run_session_dispatches_only_after_shutdown_when_queue_pending(monkeypatch):
+    events = []
+    runtime = FakeRuntime(pending=True, events=events)
+    monkeypatch.setattr(runner_session.ArchitectureRuntime, "from_environment", lambda: runtime)
+    monkeypatch.setattr(runner_session, "AutomaticRegistrar", FakeRegistrar)
+    monkeypatch.setattr(runner_session, "_ensure_collector_tasks", lambda *args: [])
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        lambda: events.append("dispatch") or "queued",
+    )
+
+    result = runner_session.run_session()
+
+    assert result == {"successor_requested": True, "dispatch_output": "queued"}
+    assert events == ["initialize", "run_once", "shutdown", "dispatch"]
+
+
+def test_run_session_does_not_dispatch_when_queue_is_empty(monkeypatch):
+    events = []
+    runtime = FakeRuntime(pending=False, events=events)
+    monkeypatch.setattr(runner_session.ArchitectureRuntime, "from_environment", lambda: runtime)
+    monkeypatch.setattr(runner_session, "AutomaticRegistrar", FakeRegistrar)
+    monkeypatch.setattr(runner_session, "_ensure_collector_tasks", lambda *args: [])
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        lambda: pytest.fail("must not dispatch with an empty queue"),
+    )
+
+    result = runner_session.run_session()
+
+    assert result == {"successor_requested": False, "dispatch_output": None}
+    assert events == ["initialize", "run_once", "shutdown"]
