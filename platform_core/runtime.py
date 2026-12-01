@@ -183,9 +183,13 @@ class ArchitectureRuntime:
                 max_runtime_seconds=int(os.environ.get("UWP_RUNNER_MAX_RUNTIME_SECONDS", "19800")),
                 safety_margin_seconds=int(os.environ.get("UWP_RUNNER_HANDOFF_MARGIN_SECONDS", "300")),
             )
+            # The shared global lease has already been acquired above.
+            # That lease is the authority that permits takeover of a stale
+            # RUNNING session after a crashed runner.
             self.runner_session = self.session_manager.start(
                 run_id=f"{run_id}-attempt-{run_attempt}",
                 owner=self.runner_lease_manager.owner,
+                allow_takeover=True,
             )
             self.components = ArchitectureInitializer().initialize(
                 task_storage=self.task_storage
