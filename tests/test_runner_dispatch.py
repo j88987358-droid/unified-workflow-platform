@@ -11,7 +11,7 @@ def test_successor_dispatch_retries_then_succeeds(monkeypatch):
     monkeypatch.setenv("UWP_RUNNER_REF", "work/phase-a-rca-01-hybrid-leases")
     outcomes = [
         subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="temporary API error"),
-        subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\\n", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\n", stderr=""),
     ]
     calls = []
     delays = []
@@ -76,6 +76,7 @@ class FakeTaskManager:
 class FakeRuntime:
     def __init__(self, pending, events):
         self.task_manager = FakeTaskManager(pending)
+        self.task_storage = object()
         self.events = events
 
     @classmethod
@@ -98,6 +99,7 @@ class FakeRegistrar:
         self.runtime = runtime
 
     def register_all(self, context):
+        assert context["storage"] is self.runtime.task_storage
         return {"workers": {"demo": object()}, "worker_count": 1}
 
 
