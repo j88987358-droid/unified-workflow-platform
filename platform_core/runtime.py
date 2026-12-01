@@ -397,6 +397,7 @@ class ArchitectureRuntime:
                     pending = bool(
                         self.task_manager.list_tasks(status="PENDING")
                         or self.task_manager.list_tasks(status="RETRY")
+                        or self.task_manager.list_tasks(status="RUNNING")
                     )
                     self.session_manager.finish(
                         self.runner_lease_manager.owner,
