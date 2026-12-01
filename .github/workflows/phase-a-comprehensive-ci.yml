@@ -100,6 +100,7 @@ jobs:
             "platform_core/runtime.py"
             "platform_core/execution/runner_session_manager.py"
             "scripts/run_runner_session.py"
+            ".github/workflows/phase-a-runner-session.yml"
             "platform_core/storage/apps_script_storage.py"
             "platform_core/storage/google_sheets.py"
             "platform_core/storage/memory_storage.py"
