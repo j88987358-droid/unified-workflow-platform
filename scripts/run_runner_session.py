@@ -83,8 +83,18 @@ def run_session():
             execution = result.get("execution_results") or {}
             pending_results = execution.get("pending_results", [])
             retry_results = execution.get("retry_results", [])
-            if not pending_results and not retry_results:
-                # Due retries may not yet be eligible. Avoid a hot loop.
+            if (
+                not pending_results
+                and not retry_results
+            ) or (
+                pending_results
+                and all(
+                    item.get("status") == "LEASE_UNAVAILABLE"
+                    for item in pending_results
+                )
+            ):
+                # Avoid hammering the shared Sheets lock when retries are not
+                # due yet or another execution lease is temporarily held.
                 time.sleep(15)
 
     finally:
