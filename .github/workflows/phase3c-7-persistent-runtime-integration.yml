@@ -11,7 +11,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Disabled legacy generator: this workflow overwrites maintained platform source files.
   runtime-integration:
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     env:
