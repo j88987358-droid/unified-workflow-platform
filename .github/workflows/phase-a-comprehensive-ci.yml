@@ -55,7 +55,9 @@ jobs:
       - name: Compile all Python source files
         run: python -m compileall -q platform_core tests
       - name: Compile live Google Sheets integration script
-        run: python -m py_compile scripts/live_apps_script_concurrency.py
+        run: |
+          python -m py_compile scripts/live_apps_script_concurrency.py
+          python -m py_compile scripts/run_runner_session.py
 
       - name: Upload Python test report
         if: always()
@@ -96,6 +98,8 @@ jobs:
             "platform_core/execution/lease_manager.py"
             "platform_core/orchestrator.py"
             "platform_core/runtime.py"
+            "platform_core/execution/runner_session_manager.py"
+            "scripts/run_runner_session.py"
             "platform_core/storage/apps_script_storage.py"
             "platform_core/storage/google_sheets.py"
             "platform_core/storage/memory_storage.py"
