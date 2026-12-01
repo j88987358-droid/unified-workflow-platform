@@ -68,3 +68,26 @@ def test_expired_session_can_be_replaced_and_retains_checkpoint():
     resumed = manager.start("run-2", "owner-2")
     assert resumed["generation"] == 2
     assert resumed["checkpoint"] == {"cursor": 12}
+
+
+
+def test_failed_session_can_be_marked_recoverable_before_next_runner():
+    now = {"value": 1000.0}
+    storage = InMemoryStorage()
+    manager = RunnerSessionManager(
+        storage,
+        max_runtime_seconds=100,
+        safety_margin_seconds=10,
+        clock=lambda: now["value"],
+    )
+    manager.start("run-1", "owner-1")
+    manager.checkpoint("owner-1", {"cursor": 5})
+    manager.abort("owner-1", reason="init failure")
+
+    state = manager.get_state()
+    assert state["status"] == "HANDOFF_PENDING"
+    assert state["last_error"] == "init failure"
+
+    resumed = manager.start("run-2", "owner-2")
+    assert resumed["generation"] == 2
+    assert resumed["checkpoint"] == {"cursor": 5}
