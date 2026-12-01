@@ -9,7 +9,7 @@ on:
       - 'apps_script/**'
       - 'tests/**'
       - 'requirements*.txt'
-      - '.github/workflows/phase-a-comprehensive-ci.yml'
+      - '.github/workflows/**'
   pull_request:
     branches:
       - main
@@ -18,7 +18,7 @@ on:
       - 'apps_script/**'
       - 'tests/**'
       - 'requirements*.txt'
-      - '.github/workflows/phase-a-comprehensive-ci.yml'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
