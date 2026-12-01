@@ -1,8 +1,13 @@
 name: Phase A Live Google Sheets CAS Integration
 
 on:
-  # Run live Google Sheets checks manually after the Apps Script deployment
-  # has been updated. Avoid firing live tests on every code commit.
+  # A dedicated sentinel file starts the live test without requiring a
+  # workflow_dispatch API. Ordinary source commits do not trigger this test.
+  push:
+    branches:
+      - work/phase-a-rca-01-hybrid-leases
+    paths:
+      - ".github/workflows/.dispatch-live-sheets"
   workflow_dispatch:
 
 permissions:
