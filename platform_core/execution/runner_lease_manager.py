@@ -88,7 +88,12 @@ class RunnerLeaseManager:
             return {"success": True, "released": False}
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=getattr(self.storage, "timeout", 45) + 5)
+            request_timeout = getattr(self.storage, "timeout", 45)
+            # requests accepts (connect, read) timeout tuples; use the read
+            # timeout when choosing how long to wait for the heartbeat thread.
+            if isinstance(request_timeout, tuple):
+                request_timeout = max(request_timeout)
+            self._thread.join(timeout=float(request_timeout) + 5)
             if self._thread.is_alive():
                 raise RuntimeError("Global runner lease heartbeat did not stop safely")
         self._started = False
