@@ -34,7 +34,7 @@ class RunnerSessionManager:
         self.clock = clock or time.time
         self.storage_key = f"{namespace}:state"
 
-    def start(self, run_id, owner):
+    def start(self, run_id, owner, allow_takeover=False):
         if not run_id or not owner:
             raise ValueError("run_id and owner are required")
         now = float(self.clock())
@@ -44,10 +44,13 @@ class RunnerSessionManager:
             current = current if isinstance(current, dict) else {}
             if (
                 current.get("status") == "RUNNING"
-                and current.get("deadline_at", 0) > now
                 and current.get("owner") != owner
+                and not allow_takeover
             ):
-                raise RuntimeError("Another runner session is still active")
+                raise RuntimeError(
+                    "Another runner session is still active; takeover requires "
+                    "the global runner lease to have been acquired first"
+                )
             if current.get("status") == "RUNNING" and current.get("owner") == owner:
                 result["state"] = current
                 return current
