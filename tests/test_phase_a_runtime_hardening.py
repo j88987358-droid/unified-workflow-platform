@@ -316,6 +316,25 @@ def test_two_local_runners_cannot_execute_the_same_task_twice():
     assert sorted(result["status"] for result in results) == ["LEASE_UNAVAILABLE", "SUCCESS"]
 
 
+def test_runtime_stops_new_work_when_global_runner_lease_is_lost():
+    runtime = ArchitectureRuntime()
+    runtime.initialize()
+    original_check = runtime.runner_lease_manager.check
+
+    def reject_lease():
+        raise RuntimeError("Global runner lease is no longer valid")
+
+    runtime.runner_lease_manager.check = reject_lease
+    try:
+        with pytest.raises(RuntimeError, match="Global runner lease is no longer valid"):
+            runtime.run_once()
+        with pytest.raises(RuntimeError, match="Global runner lease is no longer valid"):
+            runtime.submit_task("demo")
+    finally:
+        runtime.runner_lease_manager.check = original_check
+        runtime.shutdown()
+
+
 def test_separate_runtime_storages_are_wired_to_the_correct_components():
     task_storage = InMemoryStorage()
     lease_storage = InMemoryStorage()
