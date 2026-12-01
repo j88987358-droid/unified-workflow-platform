@@ -116,6 +116,12 @@ jobs:
             "tests/apps_script_backend.test.js"
             "tests/test_phase_a_runtime_hardening.py"
             "PART1_IMPLEMENTATION_REPORT.md"
+            "plugins/workers/hackernews_collector/worker.json"
+            "plugins/workers/hackernews_collector/worker.py"
+            "plugins/workers/reddit_collector/worker.json"
+            "plugins/workers/reddit_collector/worker.py"
+            "config/registration-approvals.json"
+            "tests/test_public_source_workers.py"
           )
           for file in "${required_files[@]}"; do
             test -s "$file"
