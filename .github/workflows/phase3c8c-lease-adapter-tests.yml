@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# Serialize all workflows that can touch shared platform state.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+
 jobs:
   lease-adapter-tests:
     runs-on: ubuntu-latest
