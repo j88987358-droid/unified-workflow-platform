@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
-# Shared lock: only one workflow run in this repository may execute at a time.
-# The active run is never cancelled; GitHub retains only one pending run per group.
+# CAS validation uses isolated test records and is not a production runner.
+# Keep it out of the production runner queue so it cannot replace a pending
+# successor session in GitHub's single-pending-run concurrency model.
 concurrency:
-  group: unified-workflow-platform-single-runner
+  group: unified-workflow-platform-live-sheets-tests
   cancel-in-progress: false
 
 jobs:
