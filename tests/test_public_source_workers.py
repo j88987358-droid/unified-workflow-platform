@@ -138,3 +138,40 @@ def test_collector_task_seeding_is_idempotent_per_hour():
 
     assert first == second
     assert len(manager.by_key) == 1
+
+
+def test_approved_hackernews_worker_registers_with_shared_storage():
+    from platform_core.monitoring.health_monitor import HealthMonitor
+    from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
+    from platform_core.plugin_system.worker_manager import WorkerManager
+
+    class FakeRuntime:
+        initialized = True
+
+        def __init__(self, storage):
+            self.task_storage = storage
+            self.worker_manager = WorkerManager()
+            self.health_monitor = HealthMonitor()
+
+    storage = InMemoryStorage()
+    runtime = FakeRuntime(storage)
+    registrar = AutomaticRegistrar(runtime)
+
+    report = registrar.register_all(context={"storage": storage})
+
+    assert report["worker_count"] == 1
+    assert "hackernews_collector" in report["workers"]
+    assert runtime.worker_manager.health_check("hackernews_collector") is True
+    registrar.shutdown()
+
+
+def test_collector_task_seeding_uses_persistent_idempotency():
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from scripts.run_runner_session import _ensure_collector_tasks
+
+    manager = PersistentTaskManager(InMemoryStorage())
+    first = _ensure_collector_tasks(manager, ["hackernews_collector"])
+    second = _ensure_collector_tasks(manager, ["hackernews_collector"])
+
+    assert first == second
+    assert len(manager.list_tasks(status="PENDING")) == 1
