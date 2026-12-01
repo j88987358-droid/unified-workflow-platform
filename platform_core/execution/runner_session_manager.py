@@ -43,7 +43,7 @@ class RunnerSessionManager:
         def update(current):
             current = current if isinstance(current, dict) else {}
             if (
-                current.get("status") == "RUNNING"
+                current.get("status") in {"RUNNING", "HANDOFF_PENDING"}
                 and current.get("owner") != owner
                 and not allow_takeover
             ):
