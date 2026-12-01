@@ -91,3 +91,24 @@ def test_failed_session_can_be_marked_recoverable_before_next_runner():
     resumed = manager.start("run-2", "owner-2")
     assert resumed["generation"] == 2
     assert resumed["checkpoint"] == {"cursor": 5}
+
+
+
+def test_running_session_takeover_requires_explicit_global_lease_authority():
+    now = {"value": 1000.0}
+    storage = InMemoryStorage()
+    manager = RunnerSessionManager(
+        storage,
+        max_runtime_seconds=100,
+        safety_margin_seconds=10,
+        clock=lambda: now["value"],
+    )
+    manager.start("run-1", "owner-1")
+
+    with pytest.raises(RuntimeError, match="takeover requires"):
+        manager.start("run-2", "owner-2")
+
+    # Runtime calls this only after successfully acquiring the global lease.
+    resumed = manager.start("run-2", "owner-2", allow_takeover=True)
+    assert resumed["generation"] == 2
+    assert resumed["owner"] == "owner-2"
