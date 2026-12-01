@@ -11,7 +11,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Disabled legacy generator: this workflow overwrites maintained platform source files.
   storage-adapter:
+    if: ${{ false }}
     name: Build and Test Python Storage Adapter
     runs-on: ubuntu-latest
 
