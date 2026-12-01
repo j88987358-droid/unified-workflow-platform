@@ -22,7 +22,9 @@ def storage():
     return AppsScriptStorage(
         url=os.environ["GOOGLE_APPS_SCRIPT_URL"],
         token=os.environ["GOOGLE_APPS_SCRIPT_TOKEN"],
-        timeout=60,
+        # Longer response window is scoped to this manual live integration test.
+        # Production adapter defaults remain unchanged.
+        timeout=(15, 120),
     )
 
 
