@@ -65,7 +65,7 @@ def test_expired_session_can_be_replaced_and_retains_checkpoint():
     manager.checkpoint("owner-1", {"cursor": 12})
     now["value"] = 1011.0
 
-    resumed = manager.start("run-2", "owner-2")
+    resumed = manager.start("run-2", "owner-2", allow_takeover=True)
     assert resumed["generation"] == 2
     assert resumed["checkpoint"] == {"cursor": 12}
 
