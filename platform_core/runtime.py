@@ -16,6 +16,7 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 from platform_core.execution.execution_engine import ExecutionEngine
 from platform_core.execution.lease_manager import ExecutionLeaseManager
 from platform_core.execution.runner_lease_manager import RunnerLeaseManager
+from platform_core.execution.runner_session_manager import RunnerSessionManager
 
 
 class WorkerHealthProbe:
@@ -62,6 +63,8 @@ class ArchitectureRuntime:
 
         self.initialized = False
         self.runner_lease_manager = None
+        self.session_manager = None
+        self.runner_session = None
 
     @classmethod
     def from_environment(cls):
@@ -175,6 +178,15 @@ class ArchitectureRuntime:
         self.runner_lease_manager.acquire()
 
         try:
+            self.session_manager = RunnerSessionManager(
+                storage=self.task_storage,
+                max_runtime_seconds=int(os.environ.get("UWP_RUNNER_MAX_RUNTIME_SECONDS", "19800")),
+                safety_margin_seconds=int(os.environ.get("UWP_RUNNER_HANDOFF_MARGIN_SECONDS", "300")),
+            )
+            self.runner_session = self.session_manager.start(
+                run_id=f"{run_id}-attempt-{run_attempt}",
+                owner=self.runner_lease_manager.owner,
+            )
             self.components = ArchitectureInitializer().initialize(
                 task_storage=self.task_storage
             )
@@ -318,6 +330,14 @@ class ArchitectureRuntime:
         execution_results = self.execution_engine.run_once(
             max_tasks=max_tasks
         )
+        self.session_manager.checkpoint(
+            self.runner_lease_manager.owner,
+            {
+                "completed_tasks": self.metrics["tasks_completed"],
+                "failed_tasks": self.metrics["tasks_failed"],
+                "last_run_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            },
+        )
 
         return {
             "recovery_results": recovery_results,
@@ -351,6 +371,16 @@ class ArchitectureRuntime:
         try:
             if self.initialized:
                 self.save_state()
+                if self.session_manager is not None and self.runner_session is not None:
+                    pending = bool(
+                        self.task_manager.list_tasks(status="PENDING")
+                        or self.task_manager.list_tasks(status="RETRY")
+                    )
+                    self.session_manager.finish(
+                        self.runner_lease_manager.owner,
+                        queue_pending=pending,
+                    )
+                    self.runner_session = None
 
                 for worker_id in list(
                     self.worker_manager.workers.keys()
