@@ -88,7 +88,10 @@ def test_failed_session_can_be_marked_recoverable_before_next_runner():
     assert state["status"] == "HANDOFF_PENDING"
     assert state["last_error"] == "init failure"
 
-    resumed = manager.start("run-2", "owner-2")
+    with pytest.raises(RuntimeError, match="takeover requires"):
+        manager.start("run-2", "owner-2")
+
+    resumed = manager.start("run-2", "owner-2", allow_takeover=True)
     assert resumed["generation"] == 2
     assert resumed["checkpoint"] == {"cursor": 5}
 
