@@ -191,6 +191,14 @@ class ArchitectureRuntime:
                 task_storage=self.task_storage
             )
         except Exception:
+            if self.session_manager is not None and self.runner_session is not None:
+                try:
+                    self.session_manager.abort(
+                        self.runner_lease_manager.owner,
+                        reason="runtime_initialization_failed",
+                    )
+                finally:
+                    self.runner_session = None
             self.runner_lease_manager.release()
             self.runner_lease_manager = None
             raise
