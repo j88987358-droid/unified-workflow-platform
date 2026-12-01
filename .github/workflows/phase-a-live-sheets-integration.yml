@@ -1,9 +1,8 @@
 name: Phase A Live Google Sheets CAS Integration
 
 on:
-  push:
-    branches:
-      - work/phase-a-rca-01-hybrid-leases
+  # Run live Google Sheets checks manually after the Apps Script deployment
+  # has been updated. Avoid firing live tests on every code commit.
   workflow_dispatch:
 
 permissions:
