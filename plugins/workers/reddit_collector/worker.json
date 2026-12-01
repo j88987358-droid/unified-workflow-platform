@@ -1,0 +1,11 @@
+{
+  "id": "reddit_collector",
+  "name": "Reddit Public Post Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:RedditCollectorWorker",
+  "enabled": true,
+  "dependencies": [
+    "praw"
+  ]
+}
