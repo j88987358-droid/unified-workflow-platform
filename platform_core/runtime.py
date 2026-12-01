@@ -260,6 +260,7 @@ class ArchitectureRuntime:
 
     def register_worker(self, worker_id, worker, context=None):
         self._require_initialized()
+        self._require_runner_lease()
 
         result = self.orchestrator.register_worker(
             worker_id,
@@ -281,6 +282,7 @@ class ArchitectureRuntime:
 
     def submit_task(self, worker_id, payload=None, priority=5):
         self._require_initialized()
+        self._require_runner_lease()
 
         return self.orchestrator.create_task(
             worker_id,
@@ -290,6 +292,7 @@ class ArchitectureRuntime:
 
     def execute_task(self, task_id):
         self._require_initialized()
+        self._require_runner_lease()
 
         result = self.execution_engine.execute_task(
             task_id
@@ -306,6 +309,7 @@ class ArchitectureRuntime:
 
     def run_once(self, max_tasks=100):
         self._require_initialized()
+        self._require_runner_lease()
 
         recovery_results = (
             self.recovery_controller.recover_stale_tasks()
@@ -322,6 +326,7 @@ class ArchitectureRuntime:
 
     def save_state(self):
         self._require_initialized()
+        self._require_runner_lease()
 
         state = {
             "metrics": self.metrics,
@@ -366,3 +371,8 @@ class ArchitectureRuntime:
             raise RuntimeError(
                 "Architecture Runtime is not initialized"
             )
+
+    def _require_runner_lease(self):
+        if self.runner_lease_manager is None:
+            raise RuntimeError("Global runner lease is not held")
+        self.runner_lease_manager.check()
