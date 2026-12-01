@@ -26,8 +26,11 @@ permissions:
 
 # Shared lock: only one workflow run in this repository may execute at a time.
 # The active run is never cancelled; GitHub retains only one pending run per group.
+# CI validation is independent of the production runner lease.
+# Keep CI out of the single-runner queue so tests cannot replace a pending
+# production successor dispatch.
 concurrency:
-  group: unified-workflow-platform-single-runner
+  group: unified-workflow-platform-ci
   cancel-in-progress: false
 
 jobs:
