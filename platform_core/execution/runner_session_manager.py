@@ -98,6 +98,24 @@ class RunnerSessionManager:
             return True
         return float(self.clock()) >= current["handoff_at"]
 
+    def abort(self, owner, reason="runner_initialization_failed"):
+        """Mark a failed session resumable so a replacement runner can start."""
+        now = float(self.clock())
+        result = {}
+
+        def update(current):
+            if not isinstance(current, dict) or current.get("owner") != owner:
+                raise RuntimeError("Runner session ownership mismatch")
+            current["status"] = "HANDOFF_PENDING"
+            current["queue_pending"] = True
+            current["last_error"] = str(reason)[:500]
+            current["updated_at"] = now
+            result["state"] = current
+            return current
+
+        self.storage.atomic_update(self.storage_key, update)
+        return deepcopy(result["state"])
+
     def finish(self, owner, queue_pending):
         now = float(self.clock())
         result = {}
