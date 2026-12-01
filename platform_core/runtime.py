@@ -331,6 +331,13 @@ class ArchitectureRuntime:
         self._require_initialized()
         self._require_runner_lease()
 
+        if self.session_manager.should_handoff(self.runner_lease_manager.owner):
+            return {
+                "recovery_results": [],
+                "execution_results": [],
+                "handoff_required": True,
+            }
+
         recovery_results = (
             self.recovery_controller.recover_stale_tasks()
         )
@@ -350,6 +357,9 @@ class ArchitectureRuntime:
         return {
             "recovery_results": recovery_results,
             "execution_results": execution_results,
+            "handoff_required": self.session_manager.should_handoff(
+                self.runner_lease_manager.owner
+            ),
         }
 
     def save_state(self):
