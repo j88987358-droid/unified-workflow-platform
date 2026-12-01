@@ -113,3 +113,28 @@ def test_reddit_worker_collects_posts_only(monkeypatch):
 
     assert result == {"source": "reddit", "saved": 1, "subreddits": 1}
     worker.shutdown()
+
+
+def test_collector_task_seeding_is_idempotent_per_hour():
+    from scripts.run_runner_session import _ensure_collector_tasks
+
+    class FakeTaskManager:
+        def __init__(self):
+            self.by_key = {}
+
+        def create_task(self, task_type, payload, priority, idempotency_key):
+            if idempotency_key not in self.by_key:
+                self.by_key[idempotency_key] = {
+                    "task_id": f"task-{len(self.by_key) + 1}",
+                    "task_type": task_type,
+                    "payload": payload,
+                    "priority": priority,
+                }
+            return self.by_key[idempotency_key]
+
+    manager = FakeTaskManager()
+    first = _ensure_collector_tasks(manager, ["hackernews_collector"])
+    second = _ensure_collector_tasks(manager, ["hackernews_collector"])
+
+    assert first == second
+    assert len(manager.by_key) == 1
