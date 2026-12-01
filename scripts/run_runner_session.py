@@ -17,18 +17,32 @@ def _pending_work(task_manager):
     )
 
 
-def _dispatch_successor():
+def _dispatch_successor(run=subprocess.run, sleep=time.sleep, max_attempts=3):
+    """Dispatch a successor, retrying transient GitHub CLI/API failures."""
     workflow = os.environ.get("UWP_RUNNER_WORKFLOW", "phase-a-runner-session.yml")
     ref = os.environ.get("UWP_RUNNER_REF", "work/phase-a-rca-01-hybrid-leases")
     command = ["gh", "workflow", "run", workflow, "--ref", ref, "-f", "reason=handoff"]
-    result = subprocess.run(command, check=False, capture_output=True, text=True)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown dispatch error").strip()
-        raise RuntimeError(
-            "Successor dispatch failed. The queue remains persisted for the "
-            f"scheduled recovery run. Details: {detail[:500]}"
-        )
-    return result.stdout.strip()
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+
+    last_detail = "unknown dispatch error"
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = run(command, check=False, capture_output=True, text=True)
+            if result.returncode == 0:
+                return (result.stdout or "").strip()
+            last_detail = (result.stderr or result.stdout or last_detail).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            last_detail = str(exc).strip() or last_detail
+
+        if attempt < max_attempts:
+            sleep(min(2 ** (attempt - 1), 8))
+
+    raise RuntimeError(
+        "Successor dispatch failed after "
+        f"{max_attempts} attempts. The queue remains persisted for recovery. "
+        f"Details: {last_detail[:500]}"
+    )
 
 
 def _ensure_collector_tasks(task_manager, registered_worker_ids):
