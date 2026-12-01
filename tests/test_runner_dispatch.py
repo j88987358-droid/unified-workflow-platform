@@ -1,0 +1,64 @@
+import subprocess
+
+import pytest
+
+from scripts.run_runner_session import _dispatch_successor
+
+
+def test_successor_dispatch_retries_then_succeeds(monkeypatch):
+    monkeypatch.setenv("UWP_RUNNER_WORKFLOW", "phase-a-runner-session.yml")
+    monkeypatch.setenv("UWP_RUNNER_REF", "work/phase-a-rca-01-hybrid-leases")
+    outcomes = [
+        subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="temporary API error"),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\n", stderr=""),
+    ]
+    calls = []
+    delays = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return outcomes.pop(0)
+
+    result = _dispatch_successor(run=fake_run, sleep=delays.append)
+
+    assert result == "https://github.com/example/run/1"
+    assert len(calls) == 2
+    assert delays == [1]
+    assert calls[0][0] == [
+        "gh", "workflow", "run", "phase-a-runner-session.yml",
+        "--ref", "work/phase-a-rca-01-hybrid-leases", "-f", "reason=handoff",
+    ]
+
+
+def test_successor_dispatch_retries_os_errors(monkeypatch):
+    monkeypatch.delenv("UWP_RUNNER_WORKFLOW", raising=False)
+    monkeypatch.delenv("UWP_RUNNER_REF", raising=False)
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            raise OSError("temporary executable error")
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="queued", stderr="")
+
+    assert _dispatch_successor(run=fake_run, sleep=lambda _: None) == "queued"
+    assert len(calls) == 2
+
+
+def test_successor_dispatch_failure_preserves_recovery_message():
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="GitHub unavailable")
+
+    with pytest.raises(RuntimeError, match="queue remains persisted for recovery") as error:
+        _dispatch_successor(run=fake_run, sleep=lambda _: None, max_attempts=3)
+
+    assert len(calls) == 3
+    assert "GitHub unavailable" in str(error.value)
+
+
+def test_successor_dispatch_rejects_zero_attempts():
+    with pytest.raises(ValueError, match="at least 1"):
+        _dispatch_successor(max_attempts=0)
