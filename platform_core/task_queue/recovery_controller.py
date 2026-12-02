@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
+from uuid import uuid4
 
 
 class RecoveryController:
@@ -13,6 +14,7 @@ class RecoveryController:
         retry_controller,
         stale_after_seconds=900,
         clock=None,
+        lease_storage=None,
     ):
         if task_manager is None:
             raise ValueError("TaskManager is required")
@@ -32,6 +34,7 @@ class RecoveryController:
         self.lifecycle = lifecycle_manager
         self.retry_controller = retry_controller
         self.storage = task_manager.storage
+        self.lease_storage = lease_storage
 
         self.stale_after_seconds = stale_after_seconds
 
@@ -79,23 +82,31 @@ class RecoveryController:
             return None
 
     def has_active_lease(self, task):
-        """
-        Protect tasks with an unexpired execution lease.
+        """Use the lease backend as authority when it is available.
 
-        If an ACTIVE lease has an invalid or missing expiry,
-        fail safely and do not recover the task.
+        Backend errors or malformed responses fail closed: recovery must not
+        assume a lease is absent when its state cannot be verified.
         """
+        if self.lease_storage is not None:
+            inspect = getattr(self.lease_storage, "lease_inspect", None)
+            if not callable(inspect):
+                return True
+            try:
+                result = inspect(task.get("task_id"))
+            except Exception:
+                return True
+            if not isinstance(result, dict) or result.get("success") is not True:
+                return True
+            if not isinstance(result.get("active"), bool):
+                return True
+            return result["active"]
 
         if task.get("lease_status") != "ACTIVE":
             return False
 
-        lease_expires_at = self._parse_datetime(
-            task.get("lease_expires_at")
-        )
-
+        lease_expires_at = self._parse_datetime(task.get("lease_expires_at"))
         if lease_expires_at is None:
             return True
-
         return lease_expires_at > self._now()
 
     def _record_event(
@@ -104,13 +115,6 @@ class RecoveryController:
         event_type,
         details=None,
     ):
-        events = self.storage.get(
-            self.RECOVERY_STORAGE_KEY
-        )
-
-        if not isinstance(events, list):
-            events = []
-
         event = {
             "task_id": task_id,
             "event_type": event_type,
@@ -118,12 +122,20 @@ class RecoveryController:
             "details": deepcopy(details or {}),
         }
 
-        events.append(event)
-
-        self.storage.set(
-            self.RECOVERY_STORAGE_KEY,
-            events,
-        )
+        atomic_update = getattr(self.storage, "atomic_update", None)
+        if callable(atomic_update):
+            def append_event(events):
+                if not isinstance(events, list):
+                    events = []
+                events.append(event)
+                return events
+            atomic_update(self.RECOVERY_STORAGE_KEY, append_event)
+        else:
+            events = self.storage.get(self.RECOVERY_STORAGE_KEY)
+            if not isinstance(events, list):
+                events = []
+            events.append(event)
+            self.storage.set(self.RECOVERY_STORAGE_KEY, events)
 
         return event
 
@@ -143,12 +155,12 @@ class RecoveryController:
 
         return deepcopy(events)
 
-    def is_stale(self, task):
+    def is_stale(self, task, check_lease=True):
         if task.get("status") != "RUNNING":
             return False
 
         # Never recover a task with an active lease.
-        if self.has_active_lease(task):
+        if check_lease and self.has_active_lease(task):
             return False
 
         started_at = self._parse_datetime(
@@ -191,47 +203,90 @@ class RecoveryController:
         if task.get("status") != "RUNNING":
             return None
 
-        # Recheck lease immediately before recovery.
-        if self.has_active_lease(task):
-            return None
+        recovery_owner = f"recovery:{uuid4()}"
+        lease_acquired = False
 
-        if not self.is_stale(task):
-            return None
+        # Claim the task's distributed lease before changing its state. This
+        # closes the check-then-fail window if another runner starts it.
+        if self.lease_storage is not None:
+            lease_start = getattr(self.lease_storage, "lease_start", None)
+            lease_release = getattr(self.lease_storage, "lease_release", None)
+            if not callable(lease_start) or not callable(lease_release):
+                return None
+            try:
+                lease_result = lease_start(
+                    task_id=task_id,
+                    owner=recovery_owner,
+                    lease_seconds=60,
+                )
+            except Exception:
+                return None
+            if (
+                not isinstance(lease_result, dict)
+                or lease_result.get("success") is not True
+                or lease_result.get("valid") is False
+            ):
+                return None
+            lease_acquired = True
 
-        self._record_event(
-            task_id,
-            "RECOVERY_STARTED",
-            {
-                "previous_status": "RUNNING",
-                "reason": "Stale execution without active lease",
-            },
-        )
+        try:
+            # Re-read after acquiring the lease; the task may have changed
+            # between the initial read and lease acquisition.
+            task = self.task_manager.get_task(task_id)
+            if task is None or task.get("status") != "RUNNING":
+                return None
 
-        self.lifecycle.mark_failed(
-            task_id,
-            details={
-                "reason": "Interrupted execution",
-                "recovery": True,
-            },
-        )
+            # The recovery process now owns the lease, so don't interpret its
+            # own lease as an active execution lease.
+            if not self.is_stale(task, check_lease=not lease_acquired):
+                return None
 
-        result = self.retry_controller.handle_failure(
-            task_id,
-            error="Task interrupted by runner shutdown",
-        )
+            self._record_event(
+                task_id,
+                "RECOVERY_STARTED",
+                {
+                    "previous_status": "RUNNING",
+                    "reason": "Stale execution without active lease",
+                },
+            )
 
-        self._record_event(
-            task_id,
-            "RECOVERY_COMPLETED",
-            {
-                "new_status": result["status"],
-                "retry_count": result.get(
-                    "retry_count", 0
-                ),
-            },
-        )
+            self.lifecycle.mark_failed(
+                task_id,
+                details={
+                    "reason": "Interrupted execution",
+                    "recovery": True,
+                },
+            )
 
-        return result
+            result = self.retry_controller.handle_failure(
+                task_id,
+                error="Task interrupted by runner shutdown",
+            )
+
+            self._record_event(
+                task_id,
+                "RECOVERY_COMPLETED",
+                {
+                    "new_status": result["status"],
+                    "retry_count": result.get(
+                        "retry_count", 0
+                    ),
+                },
+            )
+
+            return result
+        finally:
+            if lease_acquired:
+                try:
+                    self.lease_storage.lease_release(
+                        task_id=task_id,
+                        owner=recovery_owner,
+                        lease_seconds=60,
+                    )
+                except Exception:
+                    # A failed release leaves only a short-lived lease; never
+                    # mask the recovery result with cleanup errors.
+                    pass
 
     def recover_stale_tasks(self, limit=100):
         stale_tasks = self.find_stale_tasks(

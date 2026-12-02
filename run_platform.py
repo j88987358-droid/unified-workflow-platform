@@ -2,8 +2,11 @@ import json
 
 from platform_core.runtime import ArchitectureRuntime
 
+
 def main():
-    runtime = ArchitectureRuntime()
+    # GitHub Actions defaults to shared Apps Script persistence. Local runs
+    # continue to use InMemoryStorage unless UWP_STORAGE_MODE says otherwise.
+    runtime = ArchitectureRuntime.from_environment()
 
     try:
         runtime.initialize()
@@ -21,6 +24,7 @@ def main():
 
     finally:
         runtime.shutdown()
+
 
 if __name__ == "__main__":
     main()

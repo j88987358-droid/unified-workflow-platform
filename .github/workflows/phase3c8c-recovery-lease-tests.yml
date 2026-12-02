@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# One active workflow run at a time across this repository.
+# cancel-in-progress=false lets the active run finish.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+
 jobs:
   recovery-lease-tests:
 

@@ -1,3 +1,6 @@
+import os
+import time
+
 import requests
 
 
@@ -7,8 +10,51 @@ class AppsScriptStorage:
         if not url or not token:
             raise ValueError("URL and token are required")
 
-        if not url.startswith("https://script.google.com/"):
-            raise ValueError("Invalid Google Apps Script URL")
+        # GitHub Actions secrets may contain accidental surrounding whitespace
+        # or copied quote characters. Normalize those without exposing the value.
+        url = str(url).strip()
+        if len(url) >= 2 and url[0] == url[-1] and url[0] in ("'", '"'):
+            url = url[1:-1].strip()
+
+        from urllib.parse import urlsplit
+        import re
+
+        parsed_url = urlsplit(url)
+        # Google Apps Script deployments can use the standard consumer URL,
+        # the account-scoped URL, or the Google Workspace domain URL. Some
+        # copied deployment links also include a query string or trailing slash.
+        deployment_path = parsed_url.path.rstrip("/")
+        valid_deployment_path = any(
+            re.fullmatch(pattern, deployment_path)
+            for pattern in (
+                r"/macros/s/[^/]+/exec",
+                r"/macros/u/\d+/s/[^/]+/exec",
+                r"/a/macros/[^/]+/[^/]+/exec",
+            )
+        )
+        if (
+            parsed_url.scheme != "https"
+            or parsed_url.netloc != "script.google.com"
+            or not valid_deployment_path
+            or parsed_url.fragment
+        ):
+            # Emit only structural metadata. Never log the deployment ID,
+            # query string, token, or full secret URL.
+            safe_segments = []
+            for segment in parsed_url.path.strip("/").split("/"):
+                if segment in {"macros", "s", "u", "a", "exec"} or segment.isdigit():
+                    safe_segments.append(segment)
+                elif segment:
+                    safe_segments.append("<redacted>")
+            path_shape = "/" + "/".join(safe_segments)
+            raise ValueError(
+                "Invalid Google Apps Script URL "
+                f"(scheme={parsed_url.scheme or '<missing>'}, "
+                f"host={parsed_url.netloc or '<missing>'}, "
+                f"path_shape={path_shape or '<empty>'}, "
+                f"query_present={bool(parsed_url.query)}, "
+                f"fragment_present={bool(parsed_url.fragment)})"
+            )
 
         self.url = url
         self.token = token
@@ -29,6 +75,7 @@ class AppsScriptStorage:
 
         payload.update(extra)
 
+        started = time.monotonic()
         try:
             response = self.session.post(
                 self.url,
@@ -39,8 +86,12 @@ class AppsScriptStorage:
 
             response.raise_for_status()
             result = response.json()
+            if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                print(f"Apps Script action={action} elapsed={time.monotonic() - started:.2f}s")
 
         except requests.RequestException as exc:
+            if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                print(f"Apps Script action={action} failed_after={time.monotonic() - started:.2f}s error_type={type(exc).__name__}")
             raise RuntimeError(
                 f"Storage network error: {exc}"
             ) from exc
@@ -77,6 +128,33 @@ class AppsScriptStorage:
             "set",
             key=key,
             value=value
+        )
+
+    def atomic_update(self, key, updater, max_retries=10):
+        """Update a key with server-side compare-and-set and bounded retries.
+
+        The updater can run more than once after a conflict; avoid side effects.
+        """
+        if not callable(updater):
+            raise TypeError("updater must be callable")
+        if not isinstance(max_retries, int) or max_retries < 1:
+            raise ValueError("max_retries must be a positive integer")
+
+        for _ in range(max_retries):
+            current = self._request("get_versioned", key=key)
+            value = current.get("value") if current.get("found") else None
+            revision = current.get("revision", 0)
+            updated_value = updater(value)
+            result = self._request(
+                "compare_and_set", key=key,
+                expected_revision=revision, new_value=updated_value,
+            )
+            if result.get("updated"):
+                return updated_value
+            if not result.get("conflict"):
+                raise RuntimeError("Storage compare-and-set failed")
+        raise RuntimeError(
+            f"Storage update conflict: exceeded {max_retries} retries for {key!r}"
         )
 
     def delete(self, key):
@@ -119,3 +197,40 @@ class AppsScriptStorage:
             owner=owner,
             lease_seconds=lease_seconds
             )
+
+    def lease_inspect(self, task_id):
+        return self._request(
+            "lease_inspect",
+            task_id=task_id,
+        )
+
+    # Global runner lease operations. The Apps Script ScriptLock makes each
+    # transition atomic across all clients using this deployment.
+    def runner_lease_acquire(self, owner, lease_seconds=180):
+        return self._request(
+            "runner_lease_acquire", owner=owner, lease_seconds=lease_seconds
+        )
+
+    def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+        return self._request(
+            "runner_lease_heartbeat", owner=owner,
+            fencing_token=fencing_token, lease_seconds=lease_seconds,
+        )
+
+    def runner_lease_check(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_check", owner=owner, fencing_token=fencing_token,
+        )
+
+    def runner_lease_release(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_release", owner=owner, fencing_token=fencing_token,
+        )
+
+    # Durable monitoring records. The Apps Script backend performs each
+    # upsert under ScriptLock and keys records by normalized source + source_id.
+    def monitor_upsert(self, record):
+        return self._request("monitor_upsert", record=record)
+
+    def monitor_analysis_upsert(self, record):
+        return self._request("monitor_analysis_upsert", record=record)

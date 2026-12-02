@@ -11,7 +11,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Disabled legacy generator: it can self-commit/push and bypass the
+  # unified feature-branch runner architecture.
   security-core:
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     steps:

@@ -53,4 +53,30 @@ Development Principles
 
 Development Status
 
-Phase 1: Foundation Setup — In Progress
+- Phase 0 repository audit and Git hygiene cleanup: Completed.
+- Phase 0 workflow safety remediation: Pending; legacy workflows with repository write/commit/push behavior must not be run until reviewed and refactored.
+- Phase 1 foundation implementation: In Progress.
+- Production readiness: Not yet achieved; see the hybrid storage limitations below.
+
+## Phase 0 audit notes
+
+- Removed tracked Python bytecode caches; generated `.pyc` files are ignored by Git.
+- Renamed the root ignore file to `.gitignore`.
+- Removed the root duplicate of `.github/workflows/phase3b-plugin-loader.yml`.
+- The legacy workflow set still contains repository write/commit/push behavior. In particular, `.github/workflows/setup.yml` explicitly checks out and pushes to `main`; do not dispatch it. Workflow refactoring and branch-safety enforcement remain pending.
+- Dependency declarations were reviewed but not normalized: a lockfile and tested dependency matrix are still needed.
+
+
+## Hybrid storage and execution lease notes
+
+- Local development uses `InMemoryStorage` for task persistence and process-local leases.
+- Production runtime uses one shared `AppsScriptStorage` adapter for persistent task state, task leases, the platform-wide Runner lease, and monitoring-record upserts.
+- The Apps Script backend serializes its own requests with `LockService.getScriptLock()`; deploy one Apps Script project for the shared spreadsheet/lease namespace.
+- `GoogleSheetsStorage.atomic_update()` serializes threads only within one Python process. It is not a distributed transaction across independent runners. The shared lease prevents duplicate execution of the same task, but it does not make the entire Google Sheets task collection safe for concurrent multi-runner writes. Do not claim full multi-runner persistence safety until a distributed transactional task-store adapter is added and verified.
+
+
+## Runner lease and monitoring persistence
+
+- `RunnerLease` is a global, expiring lease with a monotonic fencing token. Runtime startup must acquire it before initializing work; heartbeats keep it alive and shutdown releases it.
+- `MonitoredItems` stores normalized source + source ID records, including raw post data, source URL, timestamps, and processing state. Repeated source IDs update the existing record rather than creating duplicates.
+- `AnalysisResults` stores analysis separately from raw collected items. These adapters are persistence foundations only; collectors, analysis workers, 5–6 hour handoff, and automatic successor workflow still require implementation and verification.

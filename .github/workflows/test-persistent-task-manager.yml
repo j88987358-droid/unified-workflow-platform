@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# Serialize all workflows that can touch shared platform state.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+
 jobs:
   test:
     name: Run Persistent Task Manager Tests

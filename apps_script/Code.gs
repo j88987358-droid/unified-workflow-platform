@@ -1,0 +1,339 @@
+/**
+ * Unified Workflow Platform - Google Sheets persistence API.
+ * Configure Script Properties:
+ *   UWP_SPREADSHEET_ID = target Google Spreadsheet ID
+ *   UWP_API_TOKEN      = long random secret shared with GitHub Actions
+ * Deploy as a Web App, execute as the deploying account, access: Anyone.
+ * The API itself authenticates every POST using UWP_API_TOKEN.
+ */
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  var requestStartedAt = Date.now();
+  var lockWaitMs = null;
+  var action = 'unknown';
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var props = PropertiesService.getScriptProperties();
+    var expectedToken = props.getProperty('UWP_API_TOKEN');
+    action = String(body.action || 'unknown');
+    if (!expectedToken || !constantTimeEquals_(String(body.token || ''), expectedToken)) {
+      return json_({ success: false, error: 'UNAUTHORIZED' });
+    }
+
+    lock.waitLock(30000);
+    lockWaitMs = Date.now() - requestStartedAt;
+    var dispatchStartedAt = Date.now();
+    var spreadsheetId = props.getProperty('UWP_SPREADSHEET_ID');
+    if (!spreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
+    var ss = SpreadsheetApp.openById(spreadsheetId);
+    var result = dispatch_(ss, body);
+    console.log(JSON.stringify({event: 'uwp_api_request', action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
+    return json_(result);
+  } catch (err) {
+    console.log(JSON.stringify({event: 'uwp_api_request_failed', action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
+    return json_({ success: false, error: safeError_(err) });
+  } finally {
+    try { if (lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function dispatch_(ss, body) {
+  var action = String(body.action || '');
+  if (action === 'ping') return { success: true, status: 'CONNECTED' };
+  if (action === 'get') return getValue_(ss, body.key);
+  if (action === 'get_versioned') return getVersionedValue_(ss, body.key);
+  if (action === 'compare_and_set') return compareAndSetValue_(ss, body);
+  if (action === 'set') return setValue_(ss, body.key, body.value);
+  if (action === 'delete') return deleteValue_(ss, body.key);
+  if (action === 'lease_start') return leaseStart_(ss, body);
+  if (action === 'lease_heartbeat') return leaseHeartbeat_(ss, body);
+  if (action === 'lease_check') return leaseCheck_(ss, body);
+  if (action === 'lease_inspect') return leaseInspect_(ss, body);
+  if (action === 'lease_release') return leaseRelease_(ss, body);
+  if (action === 'runner_lease_acquire') return runnerLeaseAcquire_(ss, body);
+  if (action === 'runner_lease_heartbeat') return runnerLeaseHeartbeat_(ss, body);
+  if (action === 'runner_lease_check') return runnerLeaseCheck_(ss, body);
+  if (action === 'runner_lease_release') return runnerLeaseRelease_(ss, body);
+  if (action === 'monitor_upsert') return monitorUpsert_(ss, body);
+  if (action === 'monitor_analysis_upsert') return monitorAnalysisUpsert_(ss, body);
+  return { success: false, error: 'UNKNOWN_ACTION' };
+}
+
+function getValue_(ss, key) {
+  requireString_(key, 'key');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var row = findRow_(sheet, 1, String(key));
+  if (!row || sheet.getRange(row, 5).getValue() === true) return { success: true, found: false, value: null };
+  var raw = sheet.getRange(row, 2).getValue();
+  return { success: true, found: true, value: JSON.parse(String(raw)) };
+}
+
+function getVersionedValue_(ss, key) {
+  requireString_(key, 'key');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var row = findRow_(sheet, 1, String(key));
+  if (!row) return { success: true, found: false, value: null, revision: 0 };
+  var values = sheet.getRange(row, 2, 1, 4).getValues()[0];
+  var deleted = values[3] === true;
+  return { success: true, found: !deleted, value: deleted ? null : JSON.parse(String(values[0])), revision: Number(values[2] || 0) };
+}
+
+function compareAndSetValue_(ss, body) {
+  requireString_(body.key, 'key');
+  if (body.expected_revision === undefined || body.new_value === undefined) throw new Error('expected_revision and new_value are required');
+  var expected = Number(body.expected_revision);
+  if (!isFinite(expected) || expected < 0 || Math.floor(expected) !== expected) throw new Error('expected_revision must be a non-negative integer');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var key = String(body.key);
+  var row = findRow_(sheet, 1, key);
+  var currentRevision = row ? Number(sheet.getRange(row, 4).getValue() || 0) : 0;
+  if (currentRevision !== expected) return { success: true, updated: false, conflict: true, revision: currentRevision };
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  var nextRevision = currentRevision + 1;
+  sheet.getRange(row, 1, 1, 5).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
+  return { success: true, updated: true, revision: nextRevision };
+}
+
+function setValue_(ss, key, value) {
+  requireString_(key, 'key');
+  if (value === undefined) throw new Error('value is required');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var row = findRow_(sheet, 1, String(key));
+  var revision = row ? Number(sheet.getRange(row, 4).getValue() || 0) + 1 : 1;
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  sheet.getRange(row, 1, 1, 5).setValues([[
+    String(key), JSON.stringify(value), new Date().toISOString(), revision, false
+  ]]);
+  return { success: true, action: 'SET', key: String(key), revision: revision };
+}
+
+function deleteValue_(ss, key) {
+  requireString_(key, 'key');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var row = findRow_(sheet, 1, String(key));
+  var wasPresent = !!row && sheet.getRange(row, 5).getValue() !== true;
+  if (wasPresent) {
+    var revision = Number(sheet.getRange(row, 4).getValue() || 0) + 1;
+    sheet.getRange(row, 2, 1, 4).setValues([[null, new Date().toISOString(), revision, true]]);
+  }
+  return { success: true, action: 'DELETE', key: String(key), deleted: wasPresent };
+}
+
+function leaseStart_(ss, body) {
+  var p = leaseParams_(body);
+  var sheet = leaseSheet_(ss);
+  var row = findRow_(sheet, 1, p.taskId);
+  var now = Date.now();
+  if (row) {
+    var existing = sheet.getRange(row, 2, 1, 2).getValues()[0];
+    var existingOwner = String(existing[0]);
+    var expiresAt = Number(existing[1]);
+    if (expiresAt > now && existingOwner !== p.owner) {
+      return { success: false, error: 'LEASE_ALREADY_HELD', owner: existingOwner, expires_at: expiresAt };
+    }
+  } else {
+    row = Math.max(sheet.getLastRow() + 1, 2);
+  }
+  var expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 1, 1, 4).setValues([[p.taskId, p.owner, expiry, new Date(now).toISOString()]]);
+  return { success: true, valid: true, task_id: p.taskId, owner: p.owner, expires_at: expiry };
+}
+
+function leaseHeartbeat_(ss, body) {
+  var p = leaseParams_(body);
+  var sheet = leaseSheet_(ss);
+  var row = findRow_(sheet, 1, p.taskId);
+  if (!row) return { success: false, error: 'LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 2).getValues()[0];
+  if (String(values[0]) !== p.owner) return { success: false, error: 'LEASE_OWNER_MISMATCH' };
+  if (Number(values[1]) <= Date.now()) return { success: false, error: 'LEASE_EXPIRED' };
+  var now = Date.now();
+  var expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 3, 1, 2).setValues([[expiry, new Date(now).toISOString()]]);
+  return { success: true, valid: true, expires_at: expiry };
+}
+
+function leaseCheck_(ss, body) {
+  var p = leaseParams_(body);
+  var sheet = leaseSheet_(ss);
+  var row = findRow_(sheet, 1, p.taskId);
+  if (!row) return { success: true, valid: false, error: 'LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 2).getValues()[0];
+  var valid = String(values[0]) === p.owner && Number(values[1]) > Date.now();
+  return { success: true, valid: valid, expires_at: Number(values[1]) };
+}
+
+function leaseInspect_(ss, body) {
+  requireString_(body.task_id, 'task_id');
+  var taskId = String(body.task_id);
+  var sheet = leaseSheet_(ss);
+  var row = findRow_(sheet, 1, taskId);
+  if (!row) return { success: true, active: false, owner: null, expires_at: null };
+
+  var values = sheet.getRange(row, 2, 1, 2).getValues()[0];
+  var owner = String(values[0]);
+  var expiresAt = Number(values[1]);
+  var active = expiresAt > Date.now();
+  return {
+    success: true,
+    active: active,
+    owner: active ? owner : null,
+    expires_at: expiresAt
+  };
+}
+
+function leaseRelease_(ss, body) {
+  var p = leaseParams_(body);
+  var sheet = leaseSheet_(ss);
+  var row = findRow_(sheet, 1, p.taskId);
+  if (!row) return { success: true, released: false, error: 'LEASE_NOT_FOUND' };
+  var owner = String(sheet.getRange(row, 2).getValue());
+  if (owner !== p.owner) return { success: false, error: 'LEASE_OWNER_MISMATCH' };
+  sheet.deleteRow(row);
+  return { success: true, released: true };
+}
+
+function runnerLeaseParams_(body) {
+  requireString_(body.owner, 'owner');
+  var seconds = Number(body.lease_seconds || 180);
+  if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
+  var token = Number(body.fencing_token);
+  if (body.fencing_token !== undefined && (!isFinite(token) || token < 1 || Math.floor(token) !== token)) throw new Error('fencing_token must be a positive integer');
+  return { owner: String(body.owner), seconds: Math.floor(seconds), fencingToken: token };
+}
+
+function runnerLeaseSheet_(ss) {
+  return ensureSheet_(ss, 'RunnerLease', ['lease_key', 'owner', 'expires_at_ms', 'fencing_token', 'updated_at']);
+}
+
+function runnerLeaseAcquire_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  var now = Date.now();
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  var owner = String(values[0] || '');
+  var expires = Number(values[1] || 0);
+  var fencing = Number(values[2] || 0);
+  if (expires > now && owner && owner !== p.owner) {
+    return { success: true, acquired: false, error: 'RUNNER_LEASE_ALREADY_HELD', expires_at: expires };
+  }
+  if (expires > now && owner === p.owner) {
+    return { success: true, acquired: true, owner: owner, fencing_token: fencing, expires_at: expires };
+  }
+  fencing += 1;
+  var expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 1, 1, 5).setValues([['platform', p.owner, expiry, fencing, new Date(now).toISOString()]]);
+  return { success: true, acquired: true, owner: p.owner, fencing_token: fencing, expires_at: expiry };
+}
+
+function runnerLeaseHeartbeat_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  if (String(values[0]) !== p.owner || Number(values[2]) !== p.fencingToken) return { success: true, valid: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
+  if (Number(values[1]) <= Date.now()) return { success: true, valid: false, error: 'RUNNER_LEASE_EXPIRED' };
+  var now = Date.now(), expiry = now + p.seconds * 1000;
+  sheet.getRange(row, 3, 1, 2).setValues([[expiry, p.fencingToken]]);
+  sheet.getRange(row, 5).setValue(new Date(now).toISOString());
+  return { success: true, valid: true, expires_at: expiry, fencing_token: p.fencingToken };
+}
+
+function runnerLeaseCheck_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  var valid = String(values[0]) === p.owner && Number(values[2]) === p.fencingToken && Number(values[1]) > Date.now();
+  return { success: true, valid: valid, expires_at: Number(values[1]) };
+}
+
+function runnerLeaseRelease_(ss, body) {
+  var p = runnerLeaseParams_(body);
+  var sheet = runnerLeaseSheet_(ss);
+  var row = findRow_(sheet, 1, 'platform');
+  if (!row) return { success: true, released: false };
+  var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
+  if (String(values[0]) !== p.owner || Number(values[2]) !== p.fencingToken) return { success: true, released: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
+  sheet.getRange(row, 2, 1, 2).setValues([['', 0]]);
+  sheet.getRange(row, 5).setValue(new Date().toISOString());
+  return { success: true, released: true };
+}
+
+function monitorUpsert_(ss, body) {
+  return monitorRecordUpsert_(ss, body, 'MonitoredItems', 'source', 'source_id');
+}
+
+function monitorAnalysisUpsert_(ss, body) {
+  return monitorRecordUpsert_(ss, body, 'AnalysisResults', 'source', 'source_id');
+}
+
+function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
+  var record = body.record;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('record must be an object');
+  requireString_(record[sourceField], sourceField);
+  requireString_(record[idField], idField);
+  var source = String(record[sourceField]).trim().toLowerCase();
+  var sourceId = String(record[idField]).trim();
+  var sheet = ensureSheet_(ss, sheetName, ['record_key', 'source', 'source_id', 'record_json', 'updated_at']);
+  var key = source + ':' + sourceId;
+  var row = findRow_(sheet, 1, key);
+  var inserted = !row;
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  sheet.getRange(row, 1, 1, 5).setValues([[key, source, sourceId, JSON.stringify(record), new Date().toISOString()]]);
+  return { success: true, inserted: inserted, record_key: key, sheet: sheetName };
+}
+
+function leaseParams_(body) {
+  requireString_(body.task_id, 'task_id');
+  requireString_(body.owner, 'owner');
+  var seconds = Number(body.lease_seconds || 180);
+  if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
+  return { taskId: String(body.task_id), owner: String(body.owner), seconds: Math.floor(seconds) };
+}
+
+function leaseSheet_(ss) {
+  return ensureSheet_(ss, 'ExecutionLeases', ['task_id', 'owner', 'expires_at_ms', 'updated_at']);
+}
+
+function ensureSheet_(ss, name, headers) {
+  var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  else if (name === 'Persistence') {
+    if (!sheet.getRange(1, 4).getValue()) sheet.getRange(1, 4).setValue('revision');
+    if (!sheet.getRange(1, 5).getValue()) sheet.getRange(1, 5).setValue('deleted');
+  }
+  return sheet;
+}
+
+function findRow_(sheet, column, value) {
+  var last = sheet.getLastRow();
+  if (last < 2) return 0;
+  var found = sheet.getRange(2, column, last - 1, 1)
+    .createTextFinder(String(value)).matchEntireCell(true).findNext();
+  return found ? found.getRow() : 0;
+}
+
+function requireString_(value, name) {
+  if (value === undefined || value === null || String(value).trim() === '') throw new Error(name + ' is required');
+}
+
+function constantTimeEquals_(a, b) {
+  if (a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function safeError_(err) {
+  return String(err && err.message ? err.message : err).slice(0, 300);
+}
+
+function json_(value) {
+  return ContentService.createTextOutput(JSON.stringify(value))
+    .setMimeType(ContentService.MimeType.JSON);
+}

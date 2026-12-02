@@ -1,0 +1,11 @@
+{
+  "id": "hackernews_collector",
+  "name": "Hacker News Public Story Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:HackerNewsCollectorWorker",
+  "enabled": true,
+  "dependencies": [
+    "requests"
+  ]
+}

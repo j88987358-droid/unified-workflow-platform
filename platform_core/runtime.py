@@ -15,6 +15,8 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 
 from platform_core.execution.execution_engine import ExecutionEngine
 from platform_core.execution.lease_manager import ExecutionLeaseManager
+from platform_core.execution.runner_lease_manager import RunnerLeaseManager
+from platform_core.execution.runner_session_manager import RunnerSessionManager
 
 
 class WorkerHealthProbe:
@@ -34,9 +36,86 @@ class WorkerHealthProbe:
 
 class ArchitectureRuntime:
 
-    def __init__(self, storage=None):
-        self.storage = storage or InMemoryStorage()
+    def __init__(self, storage=None, task_storage=None, lease_storage=None):
+        if storage is not None and task_storage is not None:
+            raise ValueError("Use either storage or task_storage, not both")
+
+        self.task_storage = (
+            task_storage if task_storage is not None
+            else storage if storage is not None
+            else InMemoryStorage()
+        )
+        self.storage = self.task_storage  # Backward-compatible alias.
+
+        required_lease_methods = (
+            "lease_start", "lease_heartbeat", "lease_check", "lease_release",
+            "lease_inspect",
+        )
+        if lease_storage is None and all(
+            callable(getattr(self.task_storage, name, None))
+            for name in required_lease_methods
+        ):
+            # Local mode: InMemoryStorage provides both interfaces.
+            self.lease_storage = self.task_storage
+        else:
+            # Production mode must inject the shared Apps Script lease adapter.
+            self.lease_storage = lease_storage
+
         self.initialized = False
+        self.runner_lease_manager = None
+        self.session_manager = None
+        self.runner_session = None
+
+    @classmethod
+    def from_environment(cls):
+        """Build a runtime using shared Apps Script storage in GitHub Actions.
+
+        Local development remains backward-compatible and uses InMemoryStorage.
+        GitHub Actions defaults to production storage so a missing secret cannot
+        silently turn a hosted run into an ephemeral in-memory run.
+        """
+        configured_mode = os.environ.get("UWP_STORAGE_MODE")
+        if configured_mode:
+            mode = configured_mode.strip().lower()
+        else:
+            mode = (
+                "production"
+                if os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+                else "local"
+            )
+
+        if mode in {"local", "memory", "in_memory"}:
+            return cls()
+
+        if mode not in {"production", "apps_script"}:
+            raise RuntimeError(
+                "Invalid UWP_STORAGE_MODE. Use local or production."
+            )
+
+        url = os.environ.get("GOOGLE_APPS_SCRIPT_URL", "").strip()
+        token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
+        if not url or not token:
+            raise RuntimeError(
+                "Production storage configuration is incomplete: "
+                "GOOGLE_APPS_SCRIPT_URL and GOOGLE_APPS_SCRIPT_TOKEN are required."
+            )
+
+        from platform_core.storage.apps_script_storage import AppsScriptStorage
+
+        try:
+            shared_storage = AppsScriptStorage(url=url, token=token)
+            if shared_storage.health_check() is not True:
+                raise RuntimeError("Storage health check did not confirm CONNECTED")
+        except Exception:
+            # Do not propagate adapter exceptions that may contain secret URLs.
+            raise RuntimeError(
+                "Production Apps Script storage is unavailable or misconfigured."
+            ) from None
+
+        return cls(
+            task_storage=shared_storage,
+            lease_storage=shared_storage,
+        )
 
     def _create_lease_manager(self):
         run_id = os.environ.get(
@@ -55,8 +134,14 @@ class ArchitectureRuntime:
             f"{uuid.uuid4().hex}"
         )
 
+        if self.lease_storage is None:
+            raise RuntimeError(
+                "A lease_storage adapter is required; configure a shared "
+                "AppsScriptStorage for production or InMemoryStorage locally"
+            )
+
         return ExecutionLeaseManager(
-            storage=self.storage,
+            storage=self.lease_storage,
             lease_seconds=180,
             heartbeat_interval=60,
             owner=owner,
@@ -65,10 +150,62 @@ class ArchitectureRuntime:
     def initialize(self):
         if self.initialized:
             return self.components
-
-        self.components = ArchitectureInitializer().initialize(
-            task_storage=self.storage
+        required_lease_methods = (
+            "lease_start", "lease_heartbeat", "lease_check", "lease_release",
+            "lease_inspect",
         )
+        missing_lease_methods = [
+            name for name in required_lease_methods
+            if not callable(getattr(self.lease_storage, name, None))
+        ] if self.lease_storage is not None else list(required_lease_methods)
+        if missing_lease_methods:
+            raise RuntimeError(
+                "Lease storage is missing required methods: "
+                + ", ".join(missing_lease_methods)
+            )
+
+        run_id = os.environ.get("GITHUB_RUN_ID", "local")
+        run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+        runner_owner = f"runner-{run_id}-attempt-{run_attempt}-{uuid.uuid4().hex}"
+        self.runner_lease_manager = RunnerLeaseManager(
+            storage=self.lease_storage,
+            lease_seconds=180,
+            heartbeat_interval=60,
+            owner=runner_owner,
+        )
+        # Acquire the platform-wide lease before initializing workers or
+        # allowing this process to begin platform work.
+        self.runner_lease_manager.acquire()
+
+        try:
+            self.session_manager = RunnerSessionManager(
+                storage=self.task_storage,
+                max_runtime_seconds=int(os.environ.get("UWP_RUNNER_MAX_RUNTIME_SECONDS", "19800")),
+                safety_margin_seconds=int(os.environ.get("UWP_RUNNER_HANDOFF_MARGIN_SECONDS", "300")),
+            )
+            # The shared global lease has already been acquired above.
+            # That lease is the authority that permits takeover of a stale
+            # RUNNING session after a crashed runner.
+            self.runner_session = self.session_manager.start(
+                run_id=f"{run_id}-attempt-{run_attempt}",
+                owner=self.runner_lease_manager.owner,
+                allow_takeover=True,
+            )
+            self.components = ArchitectureInitializer().initialize(
+                task_storage=self.task_storage
+            )
+        except Exception:
+            if self.session_manager is not None and self.runner_session is not None:
+                try:
+                    self.session_manager.abort(
+                        self.runner_lease_manager.owner,
+                        reason="runtime_initialization_failed",
+                    )
+                finally:
+                    self.runner_session = None
+            self.runner_lease_manager.release()
+            self.runner_lease_manager = None
+            raise
 
         self.worker_registry = self.components[
             "worker_registry"
@@ -87,7 +224,7 @@ class ArchitectureRuntime:
         ]
 
         self.checkpoints = CheckpointManager(
-            self.storage,
+            self.task_storage,
             namespace="architecture",
         )
 
@@ -110,6 +247,7 @@ class ArchitectureRuntime:
             task_manager=self.task_manager,
             lifecycle_manager=self.lifecycle_manager,
             retry_controller=self.retry_controller,
+            lease_storage=self.lease_storage,
         )
 
         self.execution_engine = ExecutionEngine(
@@ -124,6 +262,7 @@ class ArchitectureRuntime:
             self.worker_manager,
             self.task_manager,
             self.checkpoints,
+            execution_engine=self.execution_engine,
         )
 
         self.previous_state = self.state_loader.restore(
@@ -145,6 +284,7 @@ class ArchitectureRuntime:
 
     def register_worker(self, worker_id, worker, context=None):
         self._require_initialized()
+        self._require_runner_lease()
 
         result = self.orchestrator.register_worker(
             worker_id,
@@ -166,6 +306,7 @@ class ArchitectureRuntime:
 
     def submit_task(self, worker_id, payload=None, priority=5):
         self._require_initialized()
+        self._require_runner_lease()
 
         return self.orchestrator.create_task(
             worker_id,
@@ -175,6 +316,7 @@ class ArchitectureRuntime:
 
     def execute_task(self, task_id):
         self._require_initialized()
+        self._require_runner_lease()
 
         result = self.execution_engine.execute_task(
             task_id
@@ -182,7 +324,7 @@ class ArchitectureRuntime:
 
         if result["status"] == "SUCCESS":
             self.metrics["tasks_completed"] += 1
-        else:
+        elif result["status"] in {"FAILED", "RETRY", "DEAD_LETTER"}:
             self.metrics["tasks_failed"] += 1
 
         self.save_state()
@@ -191,6 +333,14 @@ class ArchitectureRuntime:
 
     def run_once(self, max_tasks=100):
         self._require_initialized()
+        self._require_runner_lease()
+
+        if self.session_manager.should_handoff(self.runner_lease_manager.owner):
+            return {
+                "recovery_results": [],
+                "execution_results": [],
+                "handoff_required": True,
+            }
 
         recovery_results = (
             self.recovery_controller.recover_stale_tasks()
@@ -199,14 +349,26 @@ class ArchitectureRuntime:
         execution_results = self.execution_engine.run_once(
             max_tasks=max_tasks
         )
+        self.session_manager.checkpoint(
+            self.runner_lease_manager.owner,
+            {
+                "completed_tasks": self.metrics["tasks_completed"],
+                "failed_tasks": self.metrics["tasks_failed"],
+                "last_run_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            },
+        )
 
         return {
             "recovery_results": recovery_results,
             "execution_results": execution_results,
+            "handoff_required": self.session_manager.should_handoff(
+                self.runner_lease_manager.owner
+            ),
         }
 
     def save_state(self):
         self._require_initialized()
+        self._require_runner_lease()
 
         state = {
             "metrics": self.metrics,
@@ -228,23 +390,42 @@ class ArchitectureRuntime:
         return self.reporter.generate(results)
 
     def shutdown(self):
-        if not self.initialized:
-            return
+        try:
+            if self.initialized:
+                self.save_state()
+                if self.session_manager is not None and self.runner_session is not None:
+                    pending = bool(
+                        self.task_manager.list_tasks(status="PENDING")
+                        or self.task_manager.list_tasks(status="RETRY")
+                        or self.task_manager.list_tasks(status="RUNNING")
+                    )
+                    self.session_manager.finish(
+                        self.runner_lease_manager.owner,
+                        queue_pending=pending,
+                    )
+                    self.runner_session = None
 
-        self.save_state()
-
-        for worker_id in list(
-            self.worker_manager.workers.keys()
-        ):
-            if self.worker_manager.status.get(
-                worker_id
-            ) == "READY":
-                self.worker_manager.stop(worker_id)
-
-        self.initialized = False
+                for worker_id in list(
+                    self.worker_manager.workers.keys()
+                ):
+                    if self.worker_manager.status.get(
+                        worker_id
+                    ) == "READY":
+                        self.worker_manager.stop(worker_id)
+        finally:
+            self.initialized = False
+            if self.runner_lease_manager is not None:
+                manager = self.runner_lease_manager
+                self.runner_lease_manager = None
+                manager.release()
 
     def _require_initialized(self):
         if not self.initialized:
             raise RuntimeError(
                 "Architecture Runtime is not initialized"
             )
+
+    def _require_runner_lease(self):
+        if self.runner_lease_manager is None:
+            raise RuntimeError("Global runner lease is not held")
+        self.runner_lease_manager.check()

@@ -11,7 +11,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Disabled: this legacy workflow writes directly to main and is not part of
+  # the approved feature-branch-only deployment path.
   bootstrap:
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     steps:

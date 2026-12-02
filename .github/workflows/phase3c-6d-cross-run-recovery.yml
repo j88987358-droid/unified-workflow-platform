@@ -14,10 +14,10 @@ on:
         default: seed
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: phase3c-6d-cross-run-validation
+  group: unified-workflow-platform-single-runner
   cancel-in-progress: false
 
 jobs:

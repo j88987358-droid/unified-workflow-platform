@@ -1,0 +1,177 @@
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+from platform_core.storage.memory_storage import InMemoryStorage
+
+
+def _load_worker(relative_path, module_name):
+    path = Path(relative_path)
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class FakeHTTPSession:
+    def __init__(self):
+        self.headers = {}
+        self.closed = False
+
+    def get(self, url, timeout):
+        if url.endswith("/topstories.json"):
+            return FakeResponse([101, 102])
+        story_id = int(url.rsplit("/", 1)[-1].split(".", 1)[0])
+        return FakeResponse({
+            "id": story_id,
+            "type": "story",
+            "title": f"Story {story_id}",
+            "by": "author",
+            "time": 1700000000,
+            "score": 5,
+            "descendants": 2,
+            "url": f"https://example.com/{story_id}",
+        })
+
+    def close(self):
+        self.closed = True
+
+
+def test_hackernews_worker_persists_public_stories(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_worker",
+    )
+    worker = module.HackerNewsCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    fake_session = FakeHTTPSession()
+    worker.session = fake_session
+
+    result = worker.execute({"payload": {"data": {"limit": 2}}})
+
+    assert result == {"source": "hackernews", "saved": 2, "requested": 2}
+    assert ("monitor_item", "hackernews", "101") in worker.repository.storage.data
+    worker.shutdown()
+    assert fake_session.closed is True
+
+
+def test_reddit_worker_collects_posts_only(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/reddit_collector/worker.py",
+        "test_reddit_worker",
+    )
+
+    class FakePost:
+        id = "abc123"
+        title = "Pain point"
+        selftext = "Manual repetitive work"
+        author = "user1"
+        permalink = "/r/test/comments/abc123/example/"
+        created_utc = 1700000000
+        num_comments = 4
+        score = 9
+        is_self = True
+        link_flair_text = None
+
+    class FakeSubreddit:
+        def new(self, limit):
+            assert limit == 3
+            return [FakePost()]
+
+    class FakeReddit:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def subreddit(self, name):
+            assert name == "testsub"
+            return FakeSubreddit()
+
+    monkeypatch.setenv("REDDIT_CLIENT_ID", "test-id")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", "test-secret")
+    monkeypatch.setenv("UWP_REDDIT_SUBREDDITS", "testsub")
+    monkeypatch.setitem(
+        sys.modules,
+        "praw",
+        types.SimpleNamespace(Reddit=FakeReddit),
+    )
+
+    worker = module.RedditCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    result = worker.execute({"payload": {"data": {"limit": 3}}})
+
+    assert result == {"source": "reddit", "saved": 1, "subreddits": 1}
+    worker.shutdown()
+
+
+def test_collector_task_seeding_is_idempotent_per_hour():
+    from scripts.run_runner_session import _ensure_collector_tasks
+
+    class FakeTaskManager:
+        def __init__(self):
+            self.by_key = {}
+
+        def create_task(self, task_type, payload, priority, idempotency_key):
+            if idempotency_key not in self.by_key:
+                self.by_key[idempotency_key] = {
+                    "task_id": f"task-{len(self.by_key) + 1}",
+                    "task_type": task_type,
+                    "payload": payload,
+                    "priority": priority,
+                }
+            return self.by_key[idempotency_key]
+
+    manager = FakeTaskManager()
+    first = _ensure_collector_tasks(manager, ["hackernews_collector"])
+    second = _ensure_collector_tasks(manager, ["hackernews_collector"])
+
+    assert first == second
+    assert len(manager.by_key) == 1
+
+
+def test_approved_hackernews_worker_registers_with_shared_storage():
+    from platform_core.monitoring.health_monitor import HealthMonitor
+    from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
+    from platform_core.plugin_system.worker_manager import WorkerManager
+
+    class FakeRuntime:
+        initialized = True
+
+        def __init__(self, storage):
+            self.task_storage = storage
+            self.worker_manager = WorkerManager()
+            self.health_monitor = HealthMonitor()
+
+    storage = InMemoryStorage()
+    runtime = FakeRuntime(storage)
+    registrar = AutomaticRegistrar(runtime)
+
+    report = registrar.register_all(context={"storage": storage})
+
+    assert report["worker_count"] == 1
+    assert "hackernews_collector" in report["workers"]
+    assert runtime.worker_manager.health_check("hackernews_collector") is True
+    registrar.shutdown()
+
+
+def test_collector_task_seeding_uses_persistent_idempotency():
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from scripts.run_runner_session import _ensure_collector_tasks
+
+    manager = PersistentTaskManager(InMemoryStorage())
+    first = _ensure_collector_tasks(manager, ["hackernews_collector"])
+    second = _ensure_collector_tasks(manager, ["hackernews_collector"])
+
+    assert first == second
+    assert len(manager.list_tasks(status="PENDING")) == 1

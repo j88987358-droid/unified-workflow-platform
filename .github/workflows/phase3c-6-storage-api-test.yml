@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: phase3c6-storage-api-test
+  group: unified-workflow-platform-single-runner
   cancel-in-progress: false
 
 jobs:

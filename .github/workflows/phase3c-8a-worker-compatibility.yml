@@ -7,7 +7,9 @@ permissions:
   contents: write
 
 jobs:
+  # Disabled legacy generator: this workflow overwrites maintained platform source files.
   worker-compatibility:
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     steps:

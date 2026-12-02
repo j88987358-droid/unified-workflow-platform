@@ -11,7 +11,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Disabled legacy generator: it can self-commit generated architecture files.
   build-core:
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     steps:
