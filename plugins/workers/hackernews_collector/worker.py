@@ -1,9 +1,23 @@
 """Collect public Hacker News stories using the official Firebase API."""
 import os
+import re
 import requests
 
 from platform_core.contracts.base_worker import BaseWorker
 from platform_core.monitoring.monitoring_repository import MonitoringRepository
+
+
+def _normalize_story_url(value):
+    """Unwrap only a complete Markdown link whose label and target are HTTP(S) URLs."""
+    if not isinstance(value, str):
+        return value
+    match = re.fullmatch(r"\[(https?://[^\]\s]+)\]\((https?://[^)\s]+)\)", value.strip())
+    if not match:
+        return value
+    label_url, target_url = match.groups()
+    if label_url.rstrip("/") != target_url.rstrip("/"):
+        return value
+    return target_url
 
 
 class HackerNewsCollectorWorker(BaseWorker):
@@ -49,7 +63,7 @@ class HackerNewsCollectorWorker(BaseWorker):
                 "title": str(item.get("title") or ""),
                 "content": str(item.get("text") or ""),
                 "author": item.get("by"),
-                "url": item.get("url") or f"https://news.ycombinator.com/item?id={item['id']}",
+                "url": _normalize_story_url(item.get("url")) or f"https://news.ycombinator.com/item?id={item['id']}",
                 "published_at": item.get("time"),
                 "score": item.get("score"),
                 "num_comments": item.get("descendants"),
