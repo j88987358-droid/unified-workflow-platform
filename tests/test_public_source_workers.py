@@ -58,6 +58,13 @@ def test_hackernews_url_normalization_is_strict_and_preserves_raw_values():
     assert module._normalize_story_url(
         "[https://deepmind.google/models/gemma/cellgemma/](https://deepmind.google/models/gemma/cellgemma/)"
     ) == "https://deepmind.google/models/gemma/cellgemma/"
+    nested_markdown = (
+        r"[[https://deepmind.google/models/gemma/cellgemma/\\](https://deepmind.google/models/gemma/cellgemma/)]"
+        r"(https://deepmind.google/models/gemma/cellgemma/]\\(https://deepmind.google/models/gemma/cellgemma/\\))"
+    )
+    assert module._normalize_story_url(nested_markdown) == (
+        "https://deepmind.google/models/gemma/cellgemma/"
+    )
     assert module._normalize_story_url("https://example.com/path") == "https://example.com/path"
     malformed = "[read more](https://example.com)"
     assert module._normalize_story_url(malformed) == malformed
