@@ -8,33 +8,22 @@ from platform_core.monitoring.monitoring_repository import MonitoringRepository
 
 
 def _normalize_story_url(value):
-    """Return a clean URL from repeated/escaped Markdown wrappers around one URL.
-
-    Only unwrap values made entirely from URL text and Markdown wrapper characters.
-    Arbitrary link labels or prose are left untouched.
-    """
+    """Extract one URL from repeated Markdown wrappers without altering real link labels."""
     if not isinstance(value, str):
         return value
 
     candidate = value.strip()
-    # Some upstream payloads contain nested Markdown links with escaped delimiters.
-    candidate = re.sub(r"\\([\\[\\]()])", r"\1", candidate)
-    if not candidate.startswith("[") or not candidate.endswith(")"):
-        return value
-
-    urls = re.findall(r"https?://[^\\s\\[\\]()]+", candidate)
+    # Treat brackets, parentheses, and backslashes as wrapper syntax, not URL characters.
+    urls = re.findall(r"https?://[^\\s\\[\\]()\\\\]+", candidate)
     if not urls:
         return value
-    canonical_urls = {url.rstrip("/") for url in urls}
-    if len(canonical_urls) != 1:
+    if len({url.rstrip("/") for url in urls}) != 1:
         return value
 
-    # After removing URLs, only Markdown wrapper characters may remain.
-    remainder = re.sub(r"https?://[^\\s\\[\\]()]+", "", candidate)
-    if re.fullmatch(r"[\\[\\]()] *", remainder) is None:
+    remainder = re.sub(r"https?://[^\\s\\[\\]()\\\\]+", "", candidate)
+    if re.fullmatch(r"[\\[\\]()\\\\]*", remainder) is None:
         return value
     return urls[0]
-
 
 class HackerNewsCollectorWorker(BaseWorker):
     name = "Hacker News Public Story Collector"
