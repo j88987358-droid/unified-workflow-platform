@@ -60,12 +60,51 @@ def _ensure_collector_tasks(task_manager, registered_worker_ids):
     return created
 
 
+def _task_status_counts(task_manager):
+    """Return task counts without exposing task payloads or source content."""
+    statuses = ("PENDING", "RUNNING", "SUCCESS", "FAILED", "RETRY", "DEAD_LETTER")
+    return {
+        status.lower(): len(task_manager.list_tasks(status=status))
+        for status in statuses
+    }
+
+
+def _log_execution_summary(result):
+    execution = result.get("execution_results") or {}
+    if not isinstance(execution, dict):
+        print("runner_execution_summary=unavailable")
+        return
+    for result_type in ("pending_results", "retry_results"):
+        items = execution.get(result_type) or []
+        counts = {}
+        saved_total = 0
+        for item in items:
+            status = str(item.get("status", "UNKNOWN"))
+            counts[status] = counts.get(status, 0) + 1
+            worker_result = item.get("result")
+            if isinstance(worker_result, dict):
+                saved = worker_result.get("saved")
+                if isinstance(saved, int):
+                    saved_total += saved
+        print(
+            f"runner_{result_type}_count={len(items)} "
+            f"status_counts={counts} source_records_saved={saved_total}"
+        )
+
+
 def run_session():
     runtime = ArchitectureRuntime.from_environment()
     successor_needed = False
     dispatch_output = None
     try:
         runtime.initialize()
+        runtime._require_runner_lease()
+        session_state = runtime.session_manager.get_state()
+        print(
+            "runner_global_lease_valid=true "
+            f"session_generation={session_state.get('generation')} "
+            f"session_status={session_state.get('status')}"
+        )
         registrar = AutomaticRegistrar(runtime)
         registration = registrar.register_all(
             context={
@@ -77,10 +116,20 @@ def run_session():
 
         # Seed an hourly collection task for every approved and successfully
         # registered worker. Idempotency prevents duplicate tasks on retries.
-        _ensure_collector_tasks(
+        created_task_ids = _ensure_collector_tasks(
             runtime.task_manager,
             registration["workers"].keys(),
         )
+        print(
+            f"runner_registration plugins={registration['plugin_count']} "
+            f"workers={registration['worker_count']} "
+            f"registration_errors={registration['error_count']}"
+        )
+        print(
+            f"runner_worker_ids={sorted(registration['workers'].keys())} "
+            f"collector_tasks_seeded={len(created_task_ids)}"
+        )
+        print(f"runner_task_status_before={_task_status_counts(runtime.task_manager)}")
 
         while True:
             pending_before = _pending_work(runtime.task_manager)
@@ -90,6 +139,14 @@ def run_session():
                 )
 
             result = runtime.run_once()
+            _log_execution_summary(result)
+            print(f"runner_task_status_after={_task_status_counts(runtime.task_manager)}")
+            checkpoint_state = runtime.session_manager.get_state()
+            checkpoint = checkpoint_state.get("checkpoint") or {}
+            print(
+                f"runner_checkpoint_persisted={bool(checkpoint)} "
+                f"checkpoint_updated_at={checkpoint_state.get('updated_at')}"
+            )
             if result.get("handoff_required"):
                 successor_needed = _pending_work(runtime.task_manager)
                 break
@@ -111,6 +168,11 @@ def run_session():
 
     finally:
         runtime.shutdown()
+        final_session_state = runtime.session_manager.get_state()
+        print(
+            f"runner_session_final_status={final_session_state.get('status')} "
+            f"queue_pending={final_session_state.get('queue_pending', False)}"
+        )
 
     if successor_needed:
         dispatch_output = _dispatch_successor()
