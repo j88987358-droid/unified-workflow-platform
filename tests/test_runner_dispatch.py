@@ -115,7 +115,14 @@ class FakeRegistrar:
 
     def register_all(self, context):
         assert context["storage"] is self.runtime.task_storage
-        return {"workers": {"demo": object()}, "worker_count": 1}
+        return {
+            "plugins": {},
+            "workers": {"demo": object()},
+            "plugin_count": 0,
+            "worker_count": 1,
+            "error_count": 0,
+            "errors": [],
+        }
 
 
 def test_run_session_dispatches_only_after_shutdown_when_queue_pending(monkeypatch):
