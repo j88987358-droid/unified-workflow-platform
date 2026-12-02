@@ -59,4 +59,4 @@ jobs:
           UWP_RUNNER_MAX_RUNTIME_SECONDS: "19800"
           UWP_RUNNER_HANDOFF_MARGIN_SECONDS: "300"
           UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
-        run: python scripts/run_runner_session.py
+        run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_runner_session.py
