@@ -8,9 +8,8 @@ on:
         required: false
         default: manual
         type: string
-  schedule:
-    # Crash recovery watchdog. Scheduled workflows run from the default branch.
-    - cron: "*/15 * * * *"
+  # Intentionally manual-only until a dedicated recovery-only watchdog is
+  # implemented and tested. Do not schedule the production runner itself.
 
 permissions:
   contents: read
