@@ -1,0 +1,62 @@
+name: Phase A Bounded Runner Session
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this runner session was started
+        required: false
+        default: manual
+        type: string
+  # Intentionally manual-only until a dedicated recovery-only watchdog is
+  # implemented and tested. Do not schedule the production runner itself.
+
+permissions:
+  contents: read
+  actions: write
+
+# All runner sessions share one concurrency group. Never cancel an active run.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+
+jobs:
+  run-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Checkout platform feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: work/phase-a-rca-01-hybrid-leases
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-persistence.txt
+
+      - name: Install platform dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-persistence.txt
+
+      - name: Run bounded persistent session
+        env:
+          GITHUB_ACTIONS: "true"
+          GH_TOKEN: ${{ github.token }}
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          REDDIT_USER_AGENT: ${{ secrets.REDDIT_USER_AGENT }}
+          UWP_REDDIT_SUBREDDITS: ${{ vars.UWP_REDDIT_SUBREDDITS }}
+          UWP_STORAGE_MODE: production
+          UWP_RUNNER_MAX_RUNTIME_SECONDS: "19800"
+          UWP_RUNNER_HANDOFF_MARGIN_SECONDS: "300"
+          UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
+        run: python scripts/run_runner_session.py
