@@ -14,7 +14,7 @@ on:
         default: seed
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: unified-workflow-platform-single-runner
