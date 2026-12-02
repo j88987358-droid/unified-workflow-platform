@@ -137,3 +137,46 @@ def test_run_session_does_not_dispatch_when_queue_is_empty(monkeypatch):
 
     assert result == {"successor_requested": False, "dispatch_output": None}
     assert events == ["initialize", "run_once", "shutdown"]
+
+
+
+def test_task_status_counts_are_aggregated_without_reading_payloads():
+    class TaskManager:
+        def list_tasks(self, status=None):
+            tasks = {
+                "PENDING": [{"payload": {"secret": "do-not-print"}}],
+                "SUCCESS": [{}, {}],
+                "FAILED": [{}],
+            }
+            return tasks.get(status, [])
+
+    assert runner_session._task_status_counts(TaskManager()) == {
+        "pending": 1,
+        "running": 0,
+        "success": 2,
+        "failed": 1,
+        "retry": 0,
+        "dead_letter": 0,
+    }
+
+
+def test_execution_summary_reports_counts_and_saved_totals(capsys):
+    runner_session._log_execution_summary({
+        "execution_results": {
+            "pending_results": [
+                {"status": "SUCCESS", "result": {"saved": 12}},
+                {"status": "RETRY", "result": {"saved": 0}},
+            ],
+            "retry_results": [
+                {"status": "SUCCESS", "result": {"saved": 3}},
+            ],
+        }
+    })
+
+    output = capsys.readouterr().out
+    assert "runner_pending_results_count=2" in output
+    assert "'SUCCESS': 1" in output
+    assert "source_records_saved=12" in output
+    assert "runner_retry_results_count=1" in output
+    assert "source_records_saved=3" in output
+    assert "payload" not in output
