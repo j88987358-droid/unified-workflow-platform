@@ -8,6 +8,11 @@ on:
         required: false
         default: manual
         type: string
+      collection_run_key:
+        description: Optional unique key for an intentional one-off collector test
+        required: false
+        default: ""
+        type: string
   # Intentionally manual-only until a dedicated recovery-only watchdog is
   # implemented and tested. Do not schedule the production runner itself.
 
@@ -59,4 +64,5 @@ jobs:
           UWP_RUNNER_MAX_RUNTIME_SECONDS: "19800"
           UWP_RUNNER_HANDOFF_MARGIN_SECONDS: "300"
           UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
+          UWP_COLLECTION_RUN_KEY: ${{ inputs.collection_run_key }}
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_runner_session.py
