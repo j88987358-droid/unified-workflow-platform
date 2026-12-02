@@ -1,5 +1,6 @@
 """Run one bounded platform session and request a successor when work remains."""
 import os
+import re
 import subprocess
 import sys
 import time
@@ -48,13 +49,17 @@ def _dispatch_successor(run=subprocess.run, sleep=time.sleep, max_attempts=3):
 def _ensure_collector_tasks(task_manager, registered_worker_ids):
     """Create at most one hourly collection task per approved worker."""
     bucket = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    collection_run_key = os.environ.get("UWP_COLLECTION_RUN_KEY", "").strip()
+    if collection_run_key and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", collection_run_key):
+        raise ValueError("UWP_COLLECTION_RUN_KEY must contain 1-64 letters, digits, underscores, or hyphens")
+    run_suffix = f":manual:{collection_run_key}" if collection_run_key else ""
     created = []
     for worker_id in sorted(registered_worker_ids):
         task = task_manager.create_task(
             task_type=worker_id,
             payload={"worker_id": worker_id, "data": {"limit": 30}},
             priority=5,
-            idempotency_key=f"scheduled-collector:{worker_id}:{bucket}",
+            idempotency_key=f"scheduled-collector:{worker_id}:{bucket}{run_suffix}",
         )
         created.append(task["task_id"])
     return created
