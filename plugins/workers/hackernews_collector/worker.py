@@ -62,17 +62,21 @@ class HackerNewsCollectorWorker(BaseWorker):
             item = item_response.json()
             if not isinstance(item, dict) or item.get("type") != "story" or item.get("deleted") or item.get("dead"):
                 continue
+            raw_payload = dict(item)
+            normalized_url = _normalize_story_url(item.get("url"))
+            if normalized_url:
+                raw_payload["url"] = normalized_url
             self.repository.save_item({
                 "source": "hackernews",
                 "source_id": str(item["id"]),
                 "title": str(item.get("title") or ""),
                 "content": str(item.get("text") or ""),
                 "author": item.get("by"),
-                "url": _normalize_story_url(item.get("url")) or f"https://news.ycombinator.com/item?id={item['id']}",
+                "url": normalized_url or f"https://news.ycombinator.com/item?id={item['id']}",
                 "published_at": item.get("time"),
                 "score": item.get("score"),
                 "num_comments": item.get("descendants"),
-                "raw_payload": item,
+                "raw_payload": raw_payload,
             })
             saved += 1
         return {"source": "hackernews", "saved": saved, "requested": len(story_ids)}
