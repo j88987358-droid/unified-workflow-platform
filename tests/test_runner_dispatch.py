@@ -73,10 +73,22 @@ class FakeTaskManager:
         return [{"task_id": "pending-task"}] if status == "PENDING" and self.pending else []
 
 
+class FakeSessionManager:
+    def get_state(self):
+        return {
+            "generation": 1,
+            "status": "RUNNING",
+            "checkpoint": {"cycle": 1},
+            "updated_at": "test",
+            "queue_pending": False,
+        }
+
+
 class FakeRuntime:
     def __init__(self, pending, events):
         self.task_manager = FakeTaskManager(pending)
         self.task_storage = object()
+        self.session_manager = FakeSessionManager()
         self.events = events
 
     @classmethod
@@ -85,6 +97,9 @@ class FakeRuntime:
 
     def initialize(self):
         self.events.append("initialize")
+
+    def _require_runner_lease(self):
+        self.events.append("lease_check")
 
     def run_once(self):
         self.events.append("run_once")
@@ -118,7 +133,7 @@ def test_run_session_dispatches_only_after_shutdown_when_queue_pending(monkeypat
     result = runner_session.run_session()
 
     assert result == {"successor_requested": True, "dispatch_output": "queued"}
-    assert events == ["initialize", "run_once", "shutdown", "dispatch"]
+    assert events == ["initialize", "lease_check", "run_once", "shutdown", "dispatch"]
 
 
 def test_run_session_does_not_dispatch_when_queue_is_empty(monkeypatch):
@@ -136,7 +151,7 @@ def test_run_session_does_not_dispatch_when_queue_is_empty(monkeypatch):
     result = runner_session.run_session()
 
     assert result == {"successor_requested": False, "dispatch_output": None}
-    assert events == ["initialize", "run_once", "shutdown"]
+    assert events == ["initialize", "lease_check", "run_once", "shutdown"]
 
 
 
