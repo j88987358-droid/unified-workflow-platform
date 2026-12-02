@@ -49,6 +49,24 @@ class FakeHTTPSession:
         self.closed = True
 
 
+def test_hackernews_url_normalization_is_strict_and_preserves_raw_values():
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_url_normalization",
+    )
+
+    assert module._normalize_story_url(
+        "[https://deepmind.google/models/gemma/cellgemma/](https://deepmind.google/models/gemma/cellgemma/)"
+    ) == "https://deepmind.google/models/gemma/cellgemma/"
+    assert module._normalize_story_url("https://example.com/path") == "https://example.com/path"
+    malformed = "[read more](https://example.com)"
+    assert module._normalize_story_url(malformed) == malformed
+    assert module._normalize_story_url("[https://a.example](https://b.example)") == (
+        "[https://a.example](https://b.example)"
+    )
+    assert module._normalize_story_url(None) is None
+
+
 def test_hackernews_worker_persists_public_stories(monkeypatch):
     module = _load_worker(
         "plugins/workers/hackernews_collector/worker.py",
