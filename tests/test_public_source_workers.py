@@ -200,3 +200,59 @@ def test_collector_task_seeding_uses_persistent_idempotency():
 
     assert first == second
     assert len(manager.list_tasks(status="PENDING")) == 1
+
+
+def test_hackernews_worker_normalizes_urls_before_shared_storage_upsert(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_worker_normalizes_before_storage",
+    )
+    markdown_url = (
+        "[https://www.honest-broker.com/p/dont-trust-people-who-talk-like-this]"
+        "(https://www.honest-broker.com/p/dont-trust-people-who-talk-like-this)"
+    )
+    expected_url = "https://www.honest-broker.com/p/dont-trust-people-who-talk-like-this"
+
+    class CaptureStorage:
+        def __init__(self):
+            self.records = []
+
+        def monitor_upsert(self, record):
+            self.records.append(record)
+            return {"success": True}
+
+        def monitor_analysis_upsert(self, record):
+            return {"success": True}
+
+    class OneStorySession(FakeHTTPSession):
+        def get(self, url, timeout):
+            if url.endswith("/topstories.json"):
+                return FakeResponse([50728302])
+            return FakeResponse({
+                "id": 50728302,
+                "type": "story",
+                "title": "Don't Trust People Who Talk Like This",
+                "by": "baud147258",
+                "time": 1796215043,
+                "score": 951,
+                "descendants": 419,
+                "url": markdown_url,
+            })
+
+    storage = CaptureStorage()
+    worker = module.HackerNewsCollectorWorker()
+    worker.initialize({"storage": storage})
+    worker.session = OneStorySession()
+
+    result = worker.execute({"payload": {"data": {"limit": 1}}})
+
+    assert result == {
+        "source": "hackernews",
+        "saved": 1,
+        "requested": 1,
+        "markdown_url_inputs": 1,
+        "normalized_url_outputs": 1,
+    }
+    assert len(storage.records) == 1
+    assert storage.records[0]["url"] == expected_url
+    assert storage.records[0]["raw_payload"]["url"] == expected_url
