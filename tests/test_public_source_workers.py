@@ -86,7 +86,11 @@ def test_hackernews_worker_persists_public_stories(monkeypatch):
 
     result = worker.execute({"payload": {"data": {"limit": 2}}})
 
-    assert result == {"source": "hackernews", "saved": 2, "requested": 2}
+    assert result["source"] == "hackernews"
+    assert result["saved"] == 2
+    assert result["requested"] == 2
+    assert result["markdown_url_inputs"] == 0
+    assert result["normalized_url_outputs"] == 0
     assert ("monitor_item", "hackernews", "101") in worker.repository.storage.data
     worker.shutdown()
     assert fake_session.closed is True
