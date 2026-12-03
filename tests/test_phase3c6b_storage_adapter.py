@@ -302,3 +302,33 @@ def test_persistent_task_manager_uses_apps_script_atomic_update_across_instances
         created = list(pool.map(create, range(5)))
     assert len({task["task_id"] for task in created}) == 5
     assert len(managers[0].list_tasks()) == 5
+
+
+
+def test_monitor_upsert_audits_url_format_without_logging_url_values(capsys):
+    class CaptureSession:
+        def __init__(self):
+            self.payload = None
+
+        def post(self, url, json, timeout, allow_redirects):
+            self.payload = json
+            return FakeResponse({"success": True, "inserted": True})
+
+    session = CaptureSession()
+    storage = make_storage(session)
+    record = {
+        "source": "hackernews",
+        "source_id": "50733215",
+        "url": "[https://example.test/story](https://example.test/story)",
+        "raw_payload": {"url": "https://example.test/story"},
+    }
+
+    result = storage.monitor_upsert(record)
+
+    output = capsys.readouterr().out
+    assert result["success"] is True
+    assert "storage_monitor_url_audit source=hackernews" in output
+    assert "url_markdown=True" in output
+    assert "raw_payload_url_markdown=False" in output
+    assert "example.test" not in output
+    assert session.payload["record"] == record
