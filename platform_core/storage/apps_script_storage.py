@@ -230,6 +230,23 @@ class AppsScriptStorage:
     # Durable monitoring records. The Apps Script backend performs each
     # upsert under ScriptLock and keys records by normalized source + source_id.
     def monitor_upsert(self, record):
+        # Log URL-format booleans at the final Python storage boundary without
+        # printing source URLs, titles, payloads, or credentials.
+        url = record.get("url") if isinstance(record, dict) else None
+        raw_payload = record.get("raw_payload") if isinstance(record, dict) else None
+        raw_url = raw_payload.get("url") if isinstance(raw_payload, dict) else None
+        url_is_markdown = (
+            isinstance(url, str) and url.lstrip().startswith("[") and "](" in url
+        )
+        raw_url_is_markdown = (
+            isinstance(raw_url, str) and raw_url.lstrip().startswith("[") and "](" in raw_url
+        )
+        source = str(record.get("source", "unknown")) if isinstance(record, dict) else "unknown"
+        print(
+            "storage_monitor_url_audit "
+            f"source={source} url_markdown={url_is_markdown} "
+            f"raw_payload_url_markdown={raw_url_is_markdown}"
+        )
         return self._request("monitor_upsert", record=record)
 
     def monitor_analysis_upsert(self, record):
