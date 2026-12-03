@@ -53,6 +53,8 @@ class HackerNewsCollectorWorker(BaseWorker):
         response.raise_for_status()
         story_ids = response.json()[:limit]
         saved = 0
+        markdown_url_inputs = 0
+        normalized_url_outputs = 0
         for story_id in story_ids:
             item_response = self.session.get(
                 f"{self.API_ROOT}/item/{int(story_id)}.json",
@@ -63,7 +65,12 @@ class HackerNewsCollectorWorker(BaseWorker):
             if not isinstance(item, dict) or item.get("type") != "story" or item.get("deleted") or item.get("dead"):
                 continue
             raw_payload = dict(item)
-            normalized_url = _normalize_story_url(item.get("url"))
+            original_url = item.get("url")
+            if isinstance(original_url, str) and original_url.lstrip().startswith("[") and "](" in original_url:
+                markdown_url_inputs += 1
+            normalized_url = _normalize_story_url(original_url)
+            if isinstance(original_url, str) and normalized_url != original_url:
+                normalized_url_outputs += 1
             if normalized_url:
                 raw_payload["url"] = normalized_url
             self.repository.save_item({
@@ -79,7 +86,13 @@ class HackerNewsCollectorWorker(BaseWorker):
                 "raw_payload": raw_payload,
             })
             saved += 1
-        return {"source": "hackernews", "saved": saved, "requested": len(story_ids)}
+        return {
+            "source": "hackernews",
+            "saved": saved,
+            "requested": len(story_ids),
+            "markdown_url_inputs": markdown_url_inputs,
+            "normalized_url_outputs": normalized_url_outputs,
+        }
 
     def health_check(self):
         return self.repository is not None and self.session is not None
