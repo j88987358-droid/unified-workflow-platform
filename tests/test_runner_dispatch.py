@@ -186,11 +186,11 @@ def test_execution_summary_reports_counts_and_saved_totals(capsys):
     runner_session._log_execution_summary({
         "execution_results": {
             "pending_results": [
-                {"status": "SUCCESS", "result": {"saved": 12}},
-                {"status": "RETRY", "result": {"saved": 0}},
+                {"status": "SUCCESS", "result": {"saved": 12, "markdown_url_inputs": 5, "normalized_url_outputs": 5}},
+                {"status": "RETRY", "result": {"saved": 0, "markdown_url_inputs": 1, "normalized_url_outputs": 0}},
             ],
             "retry_results": [
-                {"status": "SUCCESS", "result": {"saved": 3}},
+                {"status": "SUCCESS", "result": {"saved": 3, "markdown_url_inputs": 2, "normalized_url_outputs": 2}},
             ],
         }
     })
@@ -199,6 +199,10 @@ def test_execution_summary_reports_counts_and_saved_totals(capsys):
     assert "runner_pending_results_count=2" in output
     assert "'SUCCESS': 1" in output
     assert "source_records_saved=12" in output
+    assert "markdown_url_inputs=6" in output
+    assert "normalized_url_outputs=5" in output
     assert "runner_retry_results_count=1" in output
     assert "source_records_saved=3" in output
+    assert "markdown_url_inputs=2" in output
+    assert "normalized_url_outputs=2" in output
     assert "payload" not in output
