@@ -91,9 +91,22 @@ def _log_execution_summary(result):
                 saved = worker_result.get("saved")
                 if isinstance(saved, int):
                     saved_total += saved
+        diagnostic_totals = {}
+        for item in items:
+            worker_result = item.get("result")
+            if not isinstance(worker_result, dict):
+                continue
+            for field in ("markdown_url_inputs", "normalized_url_outputs"):
+                value = worker_result.get(field)
+                if isinstance(value, int):
+                    diagnostic_totals[field] = diagnostic_totals.get(field, 0) + value
+        diagnostic_text = " ".join(
+            f"{field}={value}" for field, value in sorted(diagnostic_totals.items())
+        )
         print(
             f"runner_{result_type}_count={len(items)} "
-            f"status_counts={counts} source_records_saved={saved_total}"
+            f"status_counts={counts} source_records_saved={saved_total} "
+            f"{diagnostic_text}".rstrip()
         )
 
 
