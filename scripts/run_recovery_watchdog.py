@@ -26,7 +26,11 @@ def _task_status_counts(task_manager):
 
 
 def _has_resumable_work(counts):
-    return any(counts.get(status, 0) for status in ("pending", "retry", "running"))
+    # A RUNNING task may still have a valid task-level lease (for example,
+    # work owned outside this runner). RecoveryController deliberately leaves
+    # it untouched. Do not dispatch a successor just because it remains RUNNING;
+    # only PENDING/RETRY work is immediately executable by the next session.
+    return any(counts.get(status, 0) for status in ("pending", "retry"))
 
 
 def _build_storage():
