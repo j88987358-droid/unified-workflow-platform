@@ -84,6 +84,25 @@ def test_watchdog_skips_when_another_runner_holds_global_lease():
         active_runner.release()
 
 
+
+def test_watchdog_does_not_dispatch_for_running_task_with_active_task_lease():
+    storage = InMemoryStorage()
+    task_id = _make_stale_running_task(storage)
+    storage.lease_start(task_id, owner="external-owner", lease_seconds=600)
+    lease_manager = RunnerLeaseManager(storage, owner="watchdog-owner")
+
+    result = watchdog.run_watchdog(
+        storage=storage,
+        lease_manager_factory=lambda: lease_manager,
+        dispatch=lambda: pytest.fail("active task lease must not trigger successor"),
+    )
+
+    assert result["recovered_count"] == 0
+    assert result["task_status_counts"]["running"] == 1
+    assert result["successor_requested"] is False
+    assert storage.lease_inspect(task_id)["active"] is True
+
+
 def test_watchdog_rejects_non_positive_stale_threshold(monkeypatch):
     monkeypatch.setenv("UWP_RECOVERY_STALE_AFTER_SECONDS", "0")
     with pytest.raises(ValueError, match="must be positive"):
