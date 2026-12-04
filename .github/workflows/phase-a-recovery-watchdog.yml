@@ -1,0 +1,56 @@
+name: Phase A Recovery Watchdog
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this recovery-only pass was started
+        required: false
+        default: manual
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+# Serialize with the production runner. The watchdog also takes the shared
+# Apps Script lease, so only one platform owner can perform recovery at a time.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+
+jobs:
+  recovery-watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout platform feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: work/phase-a-rca-01-hybrid-leases
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-persistence.txt
+
+      - name: Install platform dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-persistence.txt
+
+      - name: Recover stale tasks and request bounded runner if needed
+        env:
+          GITHUB_ACTIONS: "true"
+          GH_TOKEN: ${{ github.token }}
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+          UWP_RUNNER_WORKFLOW: phase-a-runner-session.yml
+          UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
+          UWP_RECOVERY_STALE_AFTER_SECONDS: "900"
+        run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_recovery_watchdog.py
