@@ -122,9 +122,9 @@ jobs:
             "plugins/workers/reddit_collector/worker.py"
             "config/registration-approvals.json"
             "tests/test_public_source_workers.py"
-            "scripts/run_recovery_watchdog.py",
-            "tests/test_recovery_watchdog.py",
-            ".github/workflows/phase-a-recovery-watchdog.yml",
+            "scripts/run_recovery_watchdog.py"
+            "tests/test_recovery_watchdog.py"
+            ".github/workflows/phase-a-recovery-watchdog.yml"
           )
           for file in "${required_files[@]}"; do
             test -s "$file"
