@@ -206,3 +206,55 @@ def test_execution_summary_reports_counts_and_saved_totals(capsys):
     assert "markdown_url_inputs=2" in output
     assert "normalized_url_outputs=2" in output
     assert "payload" not in output
+
+
+class InitializationFailureRuntime:
+    def __init__(self, shutdown_error=None):
+        self.session_manager = None
+        self.shutdown_error = shutdown_error
+        self.shutdown_called = False
+
+    @classmethod
+    def from_environment(cls):
+        return cls()
+
+    def initialize(self):
+        raise RuntimeError("global runner lease is already held")
+
+    def shutdown(self):
+        self.shutdown_called = True
+        if self.shutdown_error:
+            raise self.shutdown_error
+
+
+def test_run_session_preserves_initialization_error_when_session_never_started(monkeypatch):
+    runtime = InitializationFailureRuntime()
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime,
+        "from_environment",
+        lambda: runtime,
+    )
+
+    with pytest.raises(RuntimeError, match="global runner lease is already held"):
+        runner_session.run_session()
+
+    assert runtime.shutdown_called is True
+
+
+def test_run_session_does_not_mask_initialization_error_if_shutdown_also_fails(monkeypatch, capsys):
+    runtime = InitializationFailureRuntime(
+        shutdown_error=RuntimeError("cleanup failed")
+    )
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime,
+        "from_environment",
+        lambda: runtime,
+    )
+
+    with pytest.raises(RuntimeError, match="global runner lease is already held"):
+        runner_session.run_session()
+
+    assert runtime.shutdown_called is True
+    output = capsys.readouterr().err
+    assert "runner_shutdown_failed_during_error=RuntimeError" in output
+    assert "cleanup failed" not in output
