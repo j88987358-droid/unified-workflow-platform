@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 # Serialize with the production runner. The watchdog also takes the shared
 # Apps Script lease, so only one platform owner can perform recovery at a time.
@@ -44,13 +43,11 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-persistence.txt
 
-      - name: Recover stale tasks and request bounded runner if needed
+      - name: Read-only recovery dry-run (no task mutations or dispatch)
         env:
           GITHUB_ACTIONS: "true"
-          GH_TOKEN: ${{ github.token }}
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
-          UWP_RUNNER_WORKFLOW: phase-a-runner-session.yml
-          UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
           UWP_RECOVERY_STALE_AFTER_SECONDS: "900"
+          UWP_RECOVERY_MODE: dry_run
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_recovery_watchdog.py
