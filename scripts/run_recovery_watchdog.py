@@ -7,6 +7,7 @@ only then requests a normal runner session.
 
 import os
 import sys
+from datetime import datetime, timezone
 
 from platform_core.execution.runner_lease_manager import RunnerLeaseManager
 from platform_core.storage.apps_script_storage import AppsScriptStorage
@@ -45,6 +46,86 @@ def _build_storage():
     if storage.health_check() is not True:
         raise RuntimeError("Production Apps Script storage is unavailable.")
     return storage
+
+
+
+def run_watchdog_dry_run(storage=None, now=None):
+    """Read-only inspection: never acquires leases, mutates tasks, or dispatches."""
+    storage = storage if storage is not None else _build_storage()
+    stale_after_seconds = int(
+        os.environ.get("UWP_RECOVERY_STALE_AFTER_SECONDS", "900")
+    )
+    if stale_after_seconds <= 0:
+        raise ValueError("UWP_RECOVERY_STALE_AFTER_SECONDS must be positive")
+
+    state = storage.get(PersistentTaskManager.STORAGE_KEY)
+    if not isinstance(state, dict):
+        state = {}
+    raw_tasks = state.get("tasks", {})
+    tasks = list(raw_tasks.values()) if isinstance(raw_tasks, dict) else []
+    counts = {
+        status.lower(): sum(
+            1 for task in tasks
+            if isinstance(task, dict) and task.get("status") == status
+        )
+        for status in ("PENDING", "RUNNING", "SUCCESS", "FAILED", "RETRY", "DEAD_LETTER")
+    }
+
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    current_time = current_time.astimezone(timezone.utc)
+
+    stale_candidates = 0
+    active_or_unverified_leases = 0
+    for task in tasks:
+        if not isinstance(task, dict) or task.get("status") != "RUNNING":
+            continue
+        task_id = task.get("task_id")
+        try:
+            lease = storage.lease_inspect(task_id)
+        except Exception:
+            lease = None
+        # Fail closed: unknown/malformed lease state is treated as active.
+        if (
+            not isinstance(lease, dict)
+            or lease.get("success") is not True
+            or not isinstance(lease.get("active"), bool)
+            or lease.get("active") is True
+        ):
+            active_or_unverified_leases += 1
+            continue
+
+        raw_started = task.get("started_at") or task.get("updated_at")
+        try:
+            started = datetime.fromisoformat(
+                str(raw_started).replace("Z", "+00:00")
+            )
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            started = started.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if (current_time - started).total_seconds() >= stale_after_seconds:
+            stale_candidates += 1
+
+    report = {
+        "mode": "dry_run",
+        "read_only": True,
+        "task_status_counts": counts,
+        "stale_recovery_candidates": stale_candidates,
+        "active_or_unverified_running_leases": active_or_unverified_leases,
+        "successor_requested": False,
+        "mutations_performed": False,
+    }
+    print(
+        "recovery_watchdog_dry_run "
+        f"task_status_counts={counts} "
+        f"stale_recovery_candidates={stale_candidates} "
+        f"active_or_unverified_running_leases={active_or_unverified_leases} "
+        "mutations_performed=false successor_requested=false"
+    )
+    return report
 
 
 def run_watchdog(storage=None, lease_manager_factory=None, dispatch=None):
@@ -121,11 +202,17 @@ def run_watchdog(storage=None, lease_manager_factory=None, dispatch=None):
 
 if __name__ == "__main__":
     try:
-        result = run_watchdog()
+        mode = os.environ.get("UWP_RECOVERY_MODE", "dry_run").strip().lower()
+        if mode != "dry_run":
+            raise RuntimeError(
+                "This workflow entry point is read-only. "
+                "Production recovery requires a separately approved procedure."
+            )
+        result = run_watchdog_dry_run()
         print(
             "recovery_watchdog_completed "
-            f"skipped={result['skipped']} "
-            f"successor_requested={result['successor_requested']}"
+            f"mode={result['mode']} "
+            f"stale_recovery_candidates={result['stale_recovery_candidates']}"
         )
     except Exception as exc:
         print(f"recovery_watchdog_failed: {type(exc).__name__}", file=sys.stderr)
