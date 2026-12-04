@@ -185,12 +185,39 @@ def run_session():
                 time.sleep(15)
 
     finally:
-        runtime.shutdown()
-        final_session_state = runtime.session_manager.get_state()
-        print(
-            f"runner_session_final_status={final_session_state.get('status')} "
-            f"queue_pending={final_session_state.get('queue_pending', False)}"
-        )
+        # Preserve the original startup/execution exception if cleanup also
+        # fails. A missing session is expected when lease acquisition is denied.
+        active_error = sys.exc_info()[1]
+        try:
+            runtime.shutdown()
+        except Exception as shutdown_error:
+            if active_error is None:
+                raise
+            print(
+                "runner_shutdown_failed_during_error="
+                f"{type(shutdown_error).__name__}",
+                file=sys.stderr,
+            )
+
+        session_manager = getattr(runtime, "session_manager", None)
+        if session_manager is None:
+            print("runner_session_final_status=unavailable reason=session_not_started")
+        else:
+            try:
+                final_session_state = session_manager.get_state()
+            except Exception as state_error:
+                print(
+                    "runner_session_final_status=unavailable "
+                    f"state_read_error={type(state_error).__name__}"
+                )
+            else:
+                if final_session_state is None:
+                    print("runner_session_final_status=unavailable reason=no_persisted_state")
+                else:
+                    print(
+                        f"runner_session_final_status={final_session_state.get('status')} "
+                        f"queue_pending={final_session_state.get('queue_pending', False)}"
+                    )
 
     if successor_needed:
         dispatch_output = _dispatch_successor()
