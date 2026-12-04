@@ -19,6 +19,52 @@ def _make_stale_running_task(storage):
     return task["task_id"]
 
 
+
+def test_watchdog_dry_run_is_read_only_and_never_dispatches(monkeypatch):
+    from datetime import datetime, timezone
+
+    storage = InMemoryStorage()
+    task_id = _make_stale_running_task(storage)
+    before_tasks = storage.get(PersistentTaskManager.STORAGE_KEY)
+    before_events = storage.get("task_queue:recovery_events")
+    monkeypatch.setenv("UWP_RECOVERY_STALE_AFTER_SECONDS", "60")
+
+    report = watchdog.run_watchdog_dry_run(
+        storage=storage,
+        now=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert report["mode"] == "dry_run"
+    assert report["read_only"] is True
+    assert report["stale_recovery_candidates"] == 1
+    assert report["successor_requested"] is False
+    assert report["mutations_performed"] is False
+    assert storage.get(PersistentTaskManager.STORAGE_KEY) == before_tasks
+    assert storage.get("task_queue:recovery_events") == before_events
+    assert PersistentTaskManager(storage).get_task(task_id)["status"] == "RUNNING"
+
+
+def test_watchdog_dry_run_fails_closed_when_lease_inspection_fails():
+    from datetime import datetime, timezone
+
+    class LeaseInspectionFailureStorage(InMemoryStorage):
+        def lease_inspect(self, task_id):
+            raise RuntimeError("simulated lease backend outage")
+
+    storage = LeaseInspectionFailureStorage()
+    _make_stale_running_task(storage)
+
+    report = watchdog.run_watchdog_dry_run(
+        storage=storage,
+        now=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert report["stale_recovery_candidates"] == 0
+    assert report["active_or_unverified_running_leases"] == 1
+    assert report["successor_requested"] is False
+    assert report["mutations_performed"] is False
+
+
 def test_watchdog_recovers_stale_task_and_dispatches_only_after_global_unlock(monkeypatch):
     storage = InMemoryStorage()
     task_id = _make_stale_running_task(storage)
