@@ -332,3 +332,20 @@ def test_monitor_upsert_audits_url_format_without_logging_url_values(capsys):
     assert "raw_payload_url_markdown=False" in output
     assert "example.test" not in output
     assert session.payload["record"] == record
+
+def test_failed_api_response_includes_action_name():
+    class UnknownActionSession:
+        def post(self, *args, **kwargs):
+            return FakeResponse({
+                "success": False,
+                "error": "UNKNOWN_ACTION"
+            })
+
+    storage = make_storage(UnknownActionSession())
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"Storage API action 'get' failed: UNKNOWN_ACTION"
+    ):
+        storage.get("diagnostic:key")
+
