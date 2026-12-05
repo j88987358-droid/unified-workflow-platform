@@ -129,16 +129,20 @@ def main():
             cleanup_completed=True,
         )
     finally:
-        if lease_b._started:
-            if manager_b is not None and task_id is not None:
+        # Cleanup only through the currently valid fencing context. If B has
+        # acquired the lease, A is stale and must never be used for cleanup.
+        active_manager = manager_b if lease_b._started else manager_a
+        if active_manager is not None:
+            if task_id is not None:
                 try:
-                    manager_b.delete_task(task_id)
+                    active_manager.delete_task(task_id)
                 except Exception:
                     pass
             try:
                 storage.delete(session_key)
             except Exception:
                 pass
+        if lease_b._started:
             lease_b.release()
         if lease_a._started:
             lease_a.release()
