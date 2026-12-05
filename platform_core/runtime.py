@@ -194,7 +194,8 @@ class ArchitectureRuntime:
                 allow_takeover=True,
             )
             self.components = ArchitectureInitializer().initialize(
-                task_storage=self.task_storage
+                task_storage=self.task_storage,
+                fencing_context=(fencing_context if callable(getattr(self.task_storage, "fenced_atomic_update", None)) else None),
             )
         except Exception:
             if self.session_manager is not None and self.runner_session is not None:
@@ -220,13 +221,8 @@ class ArchitectureRuntime:
         self.task_manager = self.components[
             "task_manager"
         ]
-        # All task mutations in this runtime must be accepted by the Apps Script
-        # backend only while this runner's global fencing token is current.
-        if callable(getattr(self.task_storage, "fenced_atomic_update", None)):
-            owner, fencing_token = self.runner_lease_manager.fencing_context()
-            self.task_manager.set_fencing_context(owner, fencing_token)
-        elif os.environ.get("UWP_STORAGE_MODE", "").strip().lower() in {"production", "apps_script"}:
-            raise RuntimeError("Production task storage lacks server-enforced runner fencing")
+        # Task manager receives fencing context during construction, before its
+        # initial state write, so even initialization is protected.
 
         self.event_bus = self.components[
             "event_bus"

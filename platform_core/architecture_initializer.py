@@ -7,12 +7,12 @@ from platform_core.event_system.event_bus import EventBus
 
 class ArchitectureInitializer:
 
-    def initialize(self, task_storage=None):
+    def initialize(self, task_storage=None, fencing_context=None):
         registry = WorkerRegistry()
         manager = WorkerManager()
 
         if task_storage is not None:
-            tasks = PersistentTaskManager(task_storage)
+            tasks = PersistentTaskManager(task_storage, fencing_context=fencing_context)
         else:
             tasks = TaskManager()
 

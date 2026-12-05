@@ -25,12 +25,14 @@ class PersistentTaskManager:
     _locks_guard = threading.Lock()
     _locks = {}
 
-    def __init__(self, storage):
+    def __init__(self, storage, fencing_context=None):
         if storage is None:
             raise ValueError("Storage is required")
 
         self.storage = storage
         self._fencing_context = None
+        if fencing_context is not None:
+            self.set_fencing_context(*fencing_context)
         with self._locks_guard:
             self._lock = self._locks.setdefault(id(storage), threading.RLock())
 

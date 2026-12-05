@@ -42,13 +42,22 @@ class RecoveryController:
             lambda: datetime.now(timezone.utc)
         )
 
-        if self.storage.get(
-            self.RECOVERY_STORAGE_KEY
-        ) is None:
-            self.storage.set(
-                self.RECOVERY_STORAGE_KEY,
-                [],
-            )
+        if self.storage.get(self.RECOVERY_STORAGE_KEY) is None:
+            self._update_recovery_events(lambda _events: [])
+
+    def _update_recovery_events(self, updater):
+        context = getattr(self.task_manager, "_fencing_context", None)
+        if context is not None:
+            owner, fencing_token = context
+            fenced = getattr(self.storage, "fenced_atomic_update", None)
+            if not callable(fenced):
+                raise RuntimeError("Storage does not support server-enforced runner fencing")
+            return fenced(self.RECOVERY_STORAGE_KEY, updater, owner, fencing_token)
+        atomic_update = getattr(self.storage, "atomic_update", None)
+        if callable(atomic_update):
+            return atomic_update(self.RECOVERY_STORAGE_KEY, updater)
+        events = self.storage.get(self.RECOVERY_STORAGE_KEY)
+        self.storage.set(self.RECOVERY_STORAGE_KEY, updater(events))
 
     def _now(self):
         value = self.clock()
@@ -122,20 +131,12 @@ class RecoveryController:
             "details": deepcopy(details or {}),
         }
 
-        atomic_update = getattr(self.storage, "atomic_update", None)
-        if callable(atomic_update):
-            def append_event(events):
-                if not isinstance(events, list):
-                    events = []
-                events.append(event)
-                return events
-            atomic_update(self.RECOVERY_STORAGE_KEY, append_event)
-        else:
-            events = self.storage.get(self.RECOVERY_STORAGE_KEY)
+        def append_event(events):
             if not isinstance(events, list):
                 events = []
             events.append(event)
-            self.storage.set(self.RECOVERY_STORAGE_KEY, events)
+            return events
+        self._update_recovery_events(append_event)
 
         return event
 
