@@ -1,0 +1,47 @@
+name: Staging Global Runner Fencing Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-staging-global-runner-fencing
+  cancel-in-progress: false
+
+jobs:
+  staging-fencing-validation:
+    name: Staging global runner fencing validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      STAGING_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - name: Checkout the P1 feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: work/p1-global-fencing-enforcement
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install staging storage dependency
+        run: python -m pip install --disable-pip-version-check requests
+
+      - name: Validate staging secret presence without printing values
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$STAGING_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
+          test -n "$STAGING_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+
+      - name: Compile staging fencing validation
+        run: python -m py_compile scripts/run_staging_fencing_validation.py
+
+      - name: Test stale runner rejection against staging Apps Script
+        run: python scripts/run_staging_fencing_validation.py
