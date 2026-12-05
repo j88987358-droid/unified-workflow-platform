@@ -132,3 +132,24 @@ def test_runner_session_checkpoint_abort_and_finish_use_fenced_update():
     storage.current_token = 8
     with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
         manager.abort("runner-a", reason="stale-owner")
+
+
+
+def test_checkpoint_delete_uses_global_fencing_context():
+    from platform_core.persistence.checkpoint_manager import CheckpointManager
+
+    class FencedStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.current_owner = "runner-new"
+            self.current_token = 2
+
+        def fenced_atomic_update(self, key, updater, owner, fencing_token, max_retries=10):
+            if owner != self.current_owner or fencing_token != self.current_token:
+                raise RuntimeError("Fenced storage update was rejected")
+            return self.atomic_update(key, updater)
+
+    storage = FencedStorage()
+    manager = CheckpointManager(storage, fencing_context=("runner-old", 1))
+    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+        manager.delete("checkpoint-1")

@@ -178,6 +178,17 @@ class ArchitectureRuntime:
         self.runner_lease_manager.acquire()
 
         try:
+            production_mode = (
+                os.environ.get("UWP_STORAGE_MODE", "").strip().lower()
+                in {"production", "apps_script"}
+                or os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+            )
+            if production_mode and not callable(
+                getattr(self.task_storage, "fenced_atomic_update", None)
+            ):
+                raise RuntimeError(
+                    "Production task storage lacks server-enforced runner fencing"
+                )
             fencing_context = self.runner_lease_manager.fencing_context()
             self.session_manager = RunnerSessionManager(
                 storage=self.task_storage,

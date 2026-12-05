@@ -29,6 +29,11 @@ class CheckpointManager:
         )
 
     def delete(self, name):
-        return self.storage.delete(
-            f"{self.namespace}:checkpoint:{name}"
-        )
+        key = f"{self.namespace}:checkpoint:{name}"
+        if self.fencing_context is not None:
+            owner, fencing_token = self.fencing_context
+            fenced = getattr(self.storage, "fenced_atomic_update", None)
+            if not callable(fenced):
+                raise RuntimeError("Storage does not support server-enforced runner fencing")
+            return fenced(key, lambda _current: None, owner, fencing_token)
+        return self.storage.delete(key)
