@@ -18,6 +18,7 @@ class RunnerSessionManager:
         safety_margin_seconds=300,
         clock=None,
         namespace="runner_session",
+        fencing_context=None,
     ):
         if storage is None or not callable(getattr(storage, "atomic_update", None)):
             raise TypeError("storage with atomic_update is required")
@@ -33,6 +34,16 @@ class RunnerSessionManager:
         self.safety_margin_seconds = int(safety_margin_seconds)
         self.clock = clock or time.time
         self.storage_key = f"{namespace}:state"
+        self.fencing_context = fencing_context
+
+    def _atomic_update(self, updater):
+        if self.fencing_context is not None:
+            owner, fencing_token = self.fencing_context
+            fenced = getattr(self.storage, "fenced_atomic_update", None)
+            if not callable(fenced):
+                raise RuntimeError("Storage does not support server-enforced runner fencing")
+            return fenced(self.storage_key, updater, owner, fencing_token)
+        return self.storage.atomic_update(self.storage_key, updater)
 
     def start(self, run_id, owner, allow_takeover=False):
         if not run_id or not owner:
@@ -69,7 +80,7 @@ class RunnerSessionManager:
             result["state"] = state
             return state
 
-        self.storage.atomic_update(self.storage_key, update)
+        self._atomic_update(update)
         return deepcopy(result["state"])
 
     def get_state(self):

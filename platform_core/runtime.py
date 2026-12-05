@@ -178,8 +178,10 @@ class ArchitectureRuntime:
         self.runner_lease_manager.acquire()
 
         try:
+            fencing_context = self.runner_lease_manager.fencing_context()
             self.session_manager = RunnerSessionManager(
                 storage=self.task_storage,
+                fencing_context=(fencing_context if callable(getattr(self.task_storage, "fenced_atomic_update", None)) else None),
                 max_runtime_seconds=int(os.environ.get("UWP_RUNNER_MAX_RUNTIME_SECONDS", "19800")),
                 safety_margin_seconds=int(os.environ.get("UWP_RUNNER_HANDOFF_MARGIN_SECONDS", "300")),
             )
@@ -230,9 +232,11 @@ class ArchitectureRuntime:
             "event_bus"
         ]
 
+        fencing_context = self.runner_lease_manager.fencing_context()
         self.checkpoints = CheckpointManager(
             self.task_storage,
             namespace="architecture",
+            fencing_context=(fencing_context if callable(getattr(self.task_storage, "fenced_atomic_update", None)) else None),
         )
 
         self.state_loader = StateLoader(
