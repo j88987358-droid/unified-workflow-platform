@@ -73,6 +73,12 @@ class RunnerLeaseManager:
                 self._stop.set()
                 return
 
+    def fencing_context(self):
+        if not self._started or self.fencing_token is None:
+            raise RuntimeError("Global runner lease is not held")
+        self.check()
+        return (self.owner, self.fencing_token)
+
     def check(self):
         if not self._started:
             raise RuntimeError("Global runner lease is not held")

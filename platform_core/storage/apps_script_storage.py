@@ -157,6 +157,33 @@ class AppsScriptStorage:
             f"Storage update conflict: exceeded {max_retries} retries for {key!r}"
         )
 
+    def fenced_atomic_update(self, key, updater, owner, fencing_token, max_retries=10):
+        """Mutate a key only while the supplied global runner fence is current.
+
+        Lease validation and the CAS write happen under one Apps Script ScriptLock.
+        """
+        if not callable(updater):
+            raise TypeError("updater must be callable")
+        if not owner or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("valid owner and fencing_token are required")
+        if not isinstance(max_retries, int) or max_retries < 1:
+            raise ValueError("max_retries must be a positive integer")
+        for _ in range(max_retries):
+            current = self._request("get_versioned", key=key)
+            value = current.get("value") if current.get("found") else None
+            revision = current.get("revision", 0)
+            updated_value = updater(value)
+            result = self._request(
+                "fenced_compare_and_set", key=key, owner=owner,
+                fencing_token=fencing_token, expected_revision=revision,
+                new_value=updated_value,
+            )
+            if result.get("updated"):
+                return updated_value
+            if not result.get("conflict"):
+                raise RuntimeError("Fenced storage update was rejected")
+        raise RuntimeError(f"Fenced storage update conflict: exceeded {max_retries} retries for {key!r}")
+
     def delete(self, key):
         return self._request("delete", key=key)
 

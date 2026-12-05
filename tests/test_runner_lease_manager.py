@@ -36,6 +36,18 @@ def test_fencing_token_increases_after_expired_or_released_lease():
     assert second["fencing_token"] > first["fencing_token"]
 
 
+def test_fencing_context_exposes_only_a_current_global_lease():
+    storage = InMemoryStorage()
+    manager = RunnerLeaseManager(storage, owner="fenced-runner")
+    manager.acquire()
+    try:
+        assert manager.fencing_context() == ("fenced-runner", manager.fencing_token)
+    finally:
+        manager.release()
+    with pytest.raises(RuntimeError, match="not held"):
+        manager.fencing_context()
+
+
 def test_old_owner_cannot_release_new_lease():
     storage = InMemoryStorage()
     first = storage.runner_lease_acquire("one", lease_seconds=60)

@@ -30,6 +30,7 @@ class PersistentTaskManager:
             raise ValueError("Storage is required")
 
         self.storage = storage
+        self._fencing_context = None
         with self._locks_guard:
             self._lock = self._locks.setdefault(id(storage), threading.RLock())
 
@@ -43,6 +44,13 @@ class PersistentTaskManager:
             with self._lock:
                 if self.storage.get(self.STORAGE_KEY) is None:
                     self.storage.set(self.STORAGE_KEY, self._empty_state())
+
+    def set_fencing_context(self, owner, fencing_token):
+        if not owner or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("valid owner and fencing_token are required")
+        if not callable(getattr(self.storage, "fenced_atomic_update", None)):
+            raise RuntimeError("Storage does not support server-enforced runner fencing")
+        self._fencing_context = (str(owner), fencing_token)
 
     def _empty_state(self):
         return {"tasks": {}, "idempotency": {}}
@@ -72,14 +80,18 @@ class PersistentTaskManager:
             result["value"] = mutator(data)
             return data
 
-        atomic_update = getattr(self.storage, "atomic_update", None)
-        if callable(atomic_update):
-            atomic_update(self.STORAGE_KEY, apply)
+        if self._fencing_context is not None:
+            owner, fencing_token = self._fencing_context
+            self.storage.fenced_atomic_update(self.STORAGE_KEY, apply, owner, fencing_token)
         else:
-            with self._lock:
-                data = self._load()
-                result["value"] = mutator(data)
-                self._save(data)
+            atomic_update = getattr(self.storage, "atomic_update", None)
+            if callable(atomic_update):
+                atomic_update(self.STORAGE_KEY, apply)
+            else:
+                with self._lock:
+                    data = self._load()
+                    result["value"] = mutator(data)
+                    self._save(data)
 
         return deepcopy(result.get("value"))
 

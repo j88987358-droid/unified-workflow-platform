@@ -218,6 +218,13 @@ class ArchitectureRuntime:
         self.task_manager = self.components[
             "task_manager"
         ]
+        # All task mutations in this runtime must be accepted by the Apps Script
+        # backend only while this runner's global fencing token is current.
+        if callable(getattr(self.task_storage, "fenced_atomic_update", None)):
+            owner, fencing_token = self.runner_lease_manager.fencing_context()
+            self.task_manager.set_fencing_context(owner, fencing_token)
+        elif os.environ.get("UWP_STORAGE_MODE", "").strip().lower() in {"production", "apps_script"}:
+            raise RuntimeError("Production task storage lacks server-enforced runner fencing")
 
         self.event_bus = self.components[
             "event_bus"

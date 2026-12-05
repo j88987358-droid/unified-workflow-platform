@@ -43,6 +43,7 @@ function dispatch_(ss, body) {
   if (action === 'get') return getValue_(ss, body.key);
   if (action === 'get_versioned') return getVersionedValue_(ss, body.key);
   if (action === 'compare_and_set') return compareAndSetValue_(ss, body);
+  if (action === 'fenced_compare_and_set') return fencedCompareAndSetValue_(ss, body);
   if (action === 'set') return setValue_(ss, body.key, body.value);
   if (action === 'delete') return deleteValue_(ss, body.key);
   if (action === 'lease_start') return leaseStart_(ss, body);
@@ -92,6 +93,37 @@ function compareAndSetValue_(ss, body) {
   var nextRevision = currentRevision + 1;
   sheet.getRange(row, 1, 1, 5).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
   return { success: true, updated: true, revision: nextRevision };
+}
+
+function fencedCompareAndSetValue_(ss, body) {
+  requireString_(body.key, 'key');
+  requireString_(body.owner, 'owner');
+  var token = Number(body.fencing_token);
+  if (!isFinite(token) || token < 1 || Math.floor(token) !== token) throw new Error('fencing_token must be a positive integer');
+  if (body.expected_revision === undefined || body.new_value === undefined) throw new Error('expected_revision and new_value are required');
+
+  // doPost holds the project-wide ScriptLock for this entire dispatch.
+  // Check the current global lease and perform the CAS write under that same lock.
+  var leaseSheet = runnerLeaseSheet_(ss);
+  var leaseRow = findRow_(leaseSheet, 1, 'platform');
+  if (!leaseRow) return { success: false, error: 'RUNNER_LEASE_NOT_FOUND' };
+  var lease = leaseSheet.getRange(leaseRow, 2, 1, 3).getValues()[0];
+  if (String(lease[0]) !== String(body.owner) || Number(lease[2]) !== token) {
+    return { success: false, error: 'STALE_RUNNER_FENCE' };
+  }
+  if (Number(lease[1]) <= Date.now()) return { success: false, error: 'RUNNER_LEASE_EXPIRED' };
+
+  var expected = Number(body.expected_revision);
+  if (!isFinite(expected) || expected < 0 || Math.floor(expected) !== expected) throw new Error('expected_revision must be a non-negative integer');
+  var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
+  var key = String(body.key);
+  var row = findRow_(sheet, 1, key);
+  var currentRevision = row ? Number(sheet.getRange(row, 4).getValue() || 0) : 0;
+  if (currentRevision !== expected) return { success: true, updated: false, conflict: true, revision: currentRevision };
+  if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
+  var nextRevision = currentRevision + 1;
+  sheet.getRange(row, 1, 1, 5).setValues([[key, JSON.stringify(body.new_value), new Date().toISOString(), nextRevision, false]]);
+  return { success: true, updated: true, revision: nextRevision, fencing_token: token };
 }
 
 function setValue_(ss, key, value) {

@@ -98,6 +98,29 @@ test('versioned reads and compare-and-set reject stale revisions', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(call('get_versioned', { key: 'cas-key' }).value)), { count: 1 });
 });
 
+test('fenced compare-and-set rejects stale owner and accepts current global fence', () => {
+  const acquired = call('runner_lease_acquire', { owner: 'fenced-runner-a', lease_seconds: 180 });
+  assert.equal(acquired.acquired, true);
+  const key = 'fenced-task-state';
+  const stale = call('fenced_compare_and_set', {
+    key, owner: 'fenced-runner-b', fencing_token: acquired.fencing_token,
+    expected_revision: 0, new_value: { status: 'BAD' }
+  });
+  assert.equal(stale.success, false);
+  assert.equal(stale.error, 'STALE_RUNNER_FENCE');
+  const accepted = call('fenced_compare_and_set', {
+    key, owner: 'fenced-runner-a', fencing_token: acquired.fencing_token,
+    expected_revision: 0, new_value: { status: 'GOOD' }
+  });
+  assert.equal(accepted.updated, true);
+  const staleToken = call('fenced_compare_and_set', {
+    key, owner: 'fenced-runner-a', fencing_token: acquired.fencing_token + 1,
+    expected_revision: 1, new_value: { status: 'BAD-AGAIN' }
+  });
+  assert.equal(staleToken.success, false);
+  assert.equal(staleToken.error, 'STALE_RUNNER_FENCE');
+});
+
 test('compare-and-set write requires valid API token', () => {
   const denied = call('compare_and_set', { key: 'secure', expected_revision: 0, new_value: { x: 1 } }, 'bad-token');
   assert.equal(denied.success, false);
