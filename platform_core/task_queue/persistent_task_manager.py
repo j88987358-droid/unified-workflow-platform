@@ -36,12 +36,16 @@ class PersistentTaskManager:
         with self._locks_guard:
             self._lock = self._locks.setdefault(id(storage), threading.RLock())
 
-        atomic_update = getattr(self.storage, "atomic_update", None)
-        if callable(atomic_update):
-            atomic_update(
-                self.STORAGE_KEY,
-                lambda current: current if isinstance(current, dict) else self._empty_state(),
+        initializer = lambda current: current if isinstance(current, dict) else self._empty_state()
+        if self._fencing_context is not None:
+            owner, fencing_token = self._fencing_context
+            self.storage.fenced_atomic_update(
+                self.STORAGE_KEY, initializer, owner, fencing_token
             )
+        else:
+            atomic_update = getattr(self.storage, "atomic_update", None)
+            if callable(atomic_update):
+                atomic_update(self.STORAGE_KEY, initializer)
         elif self.storage.get(self.STORAGE_KEY) is None:
             with self._lock:
                 if self.storage.get(self.STORAGE_KEY) is None:

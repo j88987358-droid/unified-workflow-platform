@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - work/phase-a-rca-01-hybrid-leases
+      - work/p1-global-fencing-enforcement
     paths:
       - '**.py'
       - 'apps_script/**'

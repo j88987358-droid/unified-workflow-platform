@@ -57,3 +57,49 @@ def test_old_owner_cannot_release_new_lease():
     result = storage.runner_lease_release("one", first["fencing_token"])
     assert result["released"] is False
     assert storage.runner_lease_check("two", second["fencing_token"])["valid"] is True
+
+
+
+def test_stale_global_fence_cannot_mutate_persistent_task_state():
+    class FencedStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.current_owner = "runner-new"
+            self.current_token = 2
+
+        def fenced_atomic_update(self, key, updater, owner, fencing_token, max_retries=10):
+            if owner != self.current_owner or fencing_token != self.current_token:
+                raise RuntimeError("Fenced storage update was rejected")
+            return self.atomic_update(key, updater)
+
+    storage = FencedStorage()
+    stale = PersistentTaskManager(storage)
+    stale.set_fencing_context("runner-old", 1)
+    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+        stale.create_task("must-not-persist")
+
+    current = PersistentTaskManager(storage)
+    current.set_fencing_context("runner-new", 2)
+    created = current.create_task("allowed")
+    assert current.get_task(created["task_id"])["task_type"] == "allowed"
+    assert len(current.list_tasks()) == 1
+
+
+def test_runner_session_fence_rejects_stale_checkpoint_and_status_writes():
+    from platform_core.execution.runner_session_manager import RunnerSessionManager
+
+    class FencedStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.current_owner = "runner-new"
+            self.current_token = 2
+
+        def fenced_atomic_update(self, key, updater, owner, fencing_token, max_retries=10):
+            if owner != self.current_owner or fencing_token != self.current_token:
+                raise RuntimeError("Fenced storage update was rejected")
+            return self.atomic_update(key, updater)
+
+    storage = FencedStorage()
+    stale = RunnerSessionManager(storage, fencing_context=("runner-old", 1))
+    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+        stale.start("old-run", "runner-old")
