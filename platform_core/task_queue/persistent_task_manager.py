@@ -47,9 +47,9 @@ class PersistentTaskManager:
             if callable(atomic_update):
                 atomic_update(self.STORAGE_KEY, initializer)
             elif self.storage.get(self.STORAGE_KEY) is None:
-            with self._lock:
-                if self.storage.get(self.STORAGE_KEY) is None:
-                    self.storage.set(self.STORAGE_KEY, self._empty_state())
+                with self._lock:
+                    if self.storage.get(self.STORAGE_KEY) is None:
+                        self.storage.set(self.STORAGE_KEY, self._empty_state())
 
     def set_fencing_context(self, owner, fencing_token):
         if not owner or not isinstance(fencing_token, int) or fencing_token < 1:
