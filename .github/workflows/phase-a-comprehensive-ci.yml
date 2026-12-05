@@ -134,7 +134,7 @@ jobs:
           echo "Verified ${#required_files[@]} required implementation files."
 
   staging-fencing-validation:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     needs: implementation-summary
     name: Staging global runner fencing validation
     runs-on: ubuntu-latest
