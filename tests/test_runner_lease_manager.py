@@ -103,3 +103,31 @@ def test_runner_session_fence_rejects_stale_checkpoint_and_status_writes():
     stale = RunnerSessionManager(storage, fencing_context=("runner-old", 1))
     with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
         stale.start("old-run", "runner-old")
+
+
+
+def test_runner_session_checkpoint_abort_and_finish_use_fenced_update():
+    from platform_core.execution.runner_session_manager import RunnerSessionManager
+
+    class FencedStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.current_owner = "runner-a"
+            self.current_token = 7
+
+        def fenced_atomic_update(self, key, updater, owner, fencing_token, max_retries=10):
+            if owner != self.current_owner or fencing_token != self.current_token:
+                raise RuntimeError("Fenced storage update was rejected")
+            return self.atomic_update(key, updater)
+
+    storage = FencedStorage()
+    manager = RunnerSessionManager(storage, fencing_context=("runner-a", 7))
+    manager.start("run-1", "runner-a")
+    manager.checkpoint("runner-a", {"cursor": "next"})
+    assert manager.get_state()["checkpoint"] == {"cursor": "next"}
+    manager.finish("runner-a", queue_pending=True)
+    assert manager.get_state()["status"] == "HANDOFF_PENDING"
+
+    storage.current_token = 8
+    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+        manager.abort("runner-a", reason="stale-owner")
