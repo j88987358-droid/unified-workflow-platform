@@ -101,7 +101,7 @@ class RunnerSessionManager:
             result["state"] = current
             return current
 
-        self.storage.atomic_update(self.storage_key, update)
+        self._atomic_update(update)
         return deepcopy(result["state"])
 
     def should_handoff(self, owner):
@@ -127,7 +127,7 @@ class RunnerSessionManager:
             result["state"] = current
             return current
 
-        self.storage.atomic_update(self.storage_key, update)
+        self._atomic_update(update)
         return deepcopy(result["state"])
 
     def finish(self, owner, queue_pending):
@@ -145,5 +145,5 @@ class RunnerSessionManager:
             result["state"] = current
             return current
 
-        self.storage.atomic_update(self.storage_key, update)
+        self._atomic_update(update)
         return deepcopy(result["state"])
