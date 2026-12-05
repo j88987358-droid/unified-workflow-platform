@@ -1,0 +1,152 @@
+import json
+import os
+import sys
+from uuid import uuid4
+
+from platform_core.execution.runner_lease_manager import RunnerLeaseManager
+from platform_core.execution.runner_session_manager import RunnerSessionManager
+from platform_core.storage.apps_script_storage import AppsScriptStorage
+from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+from platform_core.task_queue.retry_controller import RetryController
+from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+
+
+def log(event, **fields):
+    print(json.dumps({"event": event, **fields}, sort_keys=True))
+
+
+def main():
+    storage = AppsScriptStorage(
+        url=os.environ["STAGING_APPS_SCRIPT_URL"],
+        token=os.environ["STAGING_APPS_SCRIPT_TOKEN"],
+    )
+    if not storage.health_check():
+        raise RuntimeError("Staging Apps Script health check failed")
+
+    validation_id = uuid4().hex
+    owner_a = f"staging-fence-a-{validation_id}"
+    owner_b = f"staging-fence-b-{validation_id}"
+    namespace = f"uwp:staging:fencing:{validation_id}"
+    task_id = None
+    session_key = f"{namespace}:session:state"
+
+    lease_a = RunnerLeaseManager(
+        storage, lease_seconds=30, heartbeat_interval=10, owner=owner_a
+    )
+    lease_b = RunnerLeaseManager(
+        storage, lease_seconds=30, heartbeat_interval=10, owner=owner_b
+    )
+    manager_a = None
+    manager_b = None
+    session_a = None
+
+    try:
+        lease_a.acquire()
+        context_a = lease_a.fencing_context()
+        manager_a = PersistentTaskManager(storage, fencing_context=context_a)
+        task = manager_a.create_task(
+            task_type="staging.fencing_validation",
+            payload={"marker": "UWP_STAGING_FENCING_VALIDATION", "validation_id": validation_id},
+            priority=1,
+            idempotency_key=f"{namespace}:task",
+        )
+        task_id = task["task_id"]
+
+        lifecycle_a = TaskLifecycleManager(manager_a)
+        lifecycle_a.mark_running(task_id)
+        lifecycle_a.mark_failed(task_id, details={"reason": "staging fencing validation"})
+
+        session_a = RunnerSessionManager(
+            storage=storage,
+            namespace=namespace,
+            fencing_context=context_a,
+        )
+        session_a.start(run_id=validation_id, owner=owner_a)
+        session_a.checkpoint(owner_a, {"marker": "A_CHECKPOINT"})
+
+        old_token = context_a[1]
+        lease_a.release()
+
+        lease_b.acquire()
+        context_b = lease_b.fencing_context()
+        if context_b[1] <= old_token:
+            raise RuntimeError("New runner did not receive a higher fencing token")
+        manager_b = PersistentTaskManager(storage, fencing_context=context_b)
+
+        # A stale runner must not create or mutate task state after B takes over.
+        stale_task_rejected = False
+        try:
+            manager_a.create_task(
+                task_type="staging.stale_write_must_fail",
+                payload={"validation_id": validation_id},
+                idempotency_key=f"{namespace}:stale-task",
+            )
+        except RuntimeError:
+            stale_task_rejected = True
+        if not stale_task_rejected:
+            raise RuntimeError("Stale runner task creation was not rejected")
+
+        stale_retry_rejected = False
+        try:
+            RetryController(manager_a, base_delay_seconds=1, max_delay_seconds=2).handle_failure(
+                task_id, error="stale runner retry must be rejected"
+            )
+        except RuntimeError:
+            stale_retry_rejected = True
+        if not stale_retry_rejected:
+            raise RuntimeError("Stale runner retry mutation was not rejected")
+
+        stale_checkpoint_rejected = False
+        try:
+            session_a.checkpoint(owner_a, {"marker": "STALE_CHECKPOINT"})
+        except RuntimeError:
+            stale_checkpoint_rejected = True
+        if not stale_checkpoint_rejected:
+            raise RuntimeError("Stale runner checkpoint was not rejected")
+
+        # Read-only checks confirm rejected attempts did not change persisted state.
+        saved_task = manager_b.get_task(task_id)
+        if saved_task is None or saved_task.get("status") != "FAILED":
+            raise RuntimeError("Stale retry changed task state unexpectedly")
+
+        # The current owner can still write, proving the backend did not fail closed globally.
+        manager_b.update_status(task_id, "SUCCESS")
+        if manager_b.get_task(task_id).get("status") != "SUCCESS":
+            raise RuntimeError("Current runner could not mutate task state")
+
+        manager_b.delete_task(task_id)
+        storage.delete(session_key)
+
+        log(
+            "staging_fencing_validation_passed",
+            validation_id=validation_id,
+            old_fencing_token=old_token,
+            new_fencing_token=context_b[1],
+            stale_task_create_rejected=stale_task_rejected,
+            stale_retry_rejected=stale_retry_rejected,
+            stale_checkpoint_rejected=stale_checkpoint_rejected,
+            current_owner_write_accepted=True,
+            cleanup_completed=True,
+        )
+    finally:
+        if lease_b._started:
+            if manager_b is not None and task_id is not None:
+                try:
+                    manager_b.delete_task(task_id)
+                except Exception:
+                    pass
+            try:
+                storage.delete(session_key)
+            except Exception:
+                pass
+            lease_b.release()
+        if lease_a._started:
+            lease_a.release()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        log("staging_fencing_validation_failed", error_type=type(exc).__name__, error=str(exc))
+        sys.exit(1)
