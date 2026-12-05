@@ -107,8 +107,11 @@ class AppsScriptStorage:
             )
 
         if not result.get("success"):
+            # Include the operation name in failures so staging diagnostics can
+            # identify which backend action is missing without exposing secrets.
+            api_error = result.get("error", "Storage API operation failed")
             raise RuntimeError(
-                result.get("error", "Storage API operation failed")
+                f"Storage API action '{action}' failed: {api_error}"
             )
 
         return result
