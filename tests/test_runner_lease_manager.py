@@ -2,6 +2,7 @@ import pytest
 
 from platform_core.execution.runner_lease_manager import RunnerLeaseManager
 from platform_core.storage.memory_storage import InMemoryStorage
+from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
 
 
 def test_only_one_runner_can_hold_global_lease():
