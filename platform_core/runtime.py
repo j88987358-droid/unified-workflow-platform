@@ -181,7 +181,7 @@ class ArchitectureRuntime:
             production_mode = (
                 os.environ.get("UWP_STORAGE_MODE", "").strip().lower()
                 in {"production", "apps_script"}
-                or os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+                or self.task_storage.__class__.__name__ == "AppsScriptStorage"
             )
             if production_mode and not callable(
                 getattr(self.task_storage, "fenced_atomic_update", None)
