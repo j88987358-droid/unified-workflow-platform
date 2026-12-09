@@ -8,7 +8,7 @@ from scripts.run_runner_session import _dispatch_successor
 
 def test_successor_dispatch_retries_then_succeeds(monkeypatch):
     monkeypatch.setenv("UWP_RUNNER_WORKFLOW", "phase-a-runner-session.yml")
-    monkeypatch.setenv("UWP_RUNNER_REF", "work/phase-a-rca-01-hybrid-leases")
+    monkeypatch.setenv("UWP_RUNNER_REF", "work/p1-global-fencing-enforcement")
     outcomes = [
         subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="temporary API error"),
         subprocess.CompletedProcess(args=[], returncode=0, stdout="https://github.com/example/run/1\n", stderr=""),
@@ -27,7 +27,7 @@ def test_successor_dispatch_retries_then_succeeds(monkeypatch):
     assert delays == [1]
     assert calls[0][0] == [
         "gh", "workflow", "run", "phase-a-runner-session.yml",
-        "--ref", "work/phase-a-rca-01-hybrid-leases", "-f", "reason=handoff",
+        "--ref", "work/p1-global-fencing-enforcement", "-f", "reason=handoff",
     ]
 
 
