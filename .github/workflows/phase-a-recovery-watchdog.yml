@@ -23,10 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout platform feature branch
+      - name: Checkout P1 feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/phase-a-rca-01-hybrid-leases
+          ref: work/p1-global-fencing-enforcement
 
       - name: Set up Python
         uses: actions/setup-python@v5
