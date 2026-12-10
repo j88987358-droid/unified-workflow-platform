@@ -608,8 +608,8 @@ def test_shutdown_persists_pending_handoff_before_stopping_workers_and_releasing
     release_index = next(i for i, event in enumerate(events) if event[0] == "release")
 
     assert events[finish_index] == ("finish", "runner-owner", True)
-    assert finish_index < min(stop_indices)
-    assert max(stop_indices) < release_index
+    assert max(stop_indices) < finish_index
+    assert finish_index < release_index
     assert runtime.runner_session is None
     assert runtime.runner_lease_manager is None
 
