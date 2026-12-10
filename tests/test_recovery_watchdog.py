@@ -153,3 +153,37 @@ def test_watchdog_rejects_non_positive_stale_threshold(monkeypatch):
     monkeypatch.setenv("UWP_RECOVERY_STALE_AFTER_SECONDS", "0")
     with pytest.raises(ValueError, match="must be positive"):
         watchdog.run_watchdog(storage=InMemoryStorage())
+
+
+class FencedInMemoryStorage(InMemoryStorage):
+    def __init__(self):
+        super().__init__()
+        self.fenced_calls = []
+
+    def fenced_atomic_update(self, key, updater, owner, fencing_token):
+        lease = self.runner_lease_check(owner, fencing_token)
+        if lease.get("valid") is not True:
+            raise RuntimeError("RUNNER_FENCING_REJECTED")
+        self.fenced_calls.append((owner, fencing_token, key))
+        return self.atomic_update(key, updater)
+
+
+def test_watchdog_binds_recovery_mutations_to_global_runner_fence(monkeypatch):
+    storage = FencedInMemoryStorage()
+    task_id = _make_stale_running_task(storage)
+    lease_manager = RunnerLeaseManager(storage, owner="watchdog-owner")
+    monkeypatch.setenv("UWP_RECOVERY_STALE_AFTER_SECONDS", "60")
+
+    result = watchdog.run_watchdog(
+        storage=storage,
+        lease_manager_factory=lambda: lease_manager,
+        dispatch=lambda: "queued",
+    )
+
+    assert result["recovered_count"] == 1
+    assert PersistentTaskManager(storage).get_task(task_id)["status"] == "RETRY"
+    assert storage.fenced_calls
+    assert all(
+        owner == "watchdog-owner" and fencing_token == 1
+        for owner, fencing_token, _key in storage.fenced_calls
+    )

@@ -160,7 +160,29 @@ def run_watchdog(storage=None, lease_manager_factory=None, dispatch=None):
         raise
 
     try:
-        task_manager = PersistentTaskManager(storage)
+        production_mode = (
+            os.environ.get("UWP_STORAGE_MODE", "").strip().lower()
+            in {"production", "apps_script"}
+            or storage.__class__.__name__ == "AppsScriptStorage"
+        )
+        supports_fencing = callable(
+            getattr(storage, "fenced_atomic_update", None)
+        )
+        if production_mode and not supports_fencing:
+            raise RuntimeError(
+                "Production task storage lacks server-enforced runner fencing"
+            )
+
+        # Bind every recovery task-state mutation to the global runner lease.
+        # Local in-memory tests retain their process-local behavior; production
+        # storage must enforce this context server-side.
+        fencing_context = (
+            runner_lease.fencing_context() if supports_fencing else None
+        )
+        task_manager = PersistentTaskManager(
+            storage,
+            fencing_context=fencing_context,
+        )
         lifecycle = TaskLifecycleManager(task_manager)
         retry_controller = RetryController(task_manager)
         recovery = RecoveryController(
