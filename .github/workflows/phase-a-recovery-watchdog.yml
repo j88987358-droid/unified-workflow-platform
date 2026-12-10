@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 # Serialize with the production runner. The watchdog also takes the shared
 # Apps Script lease, so only one platform owner can perform recovery at a time.
@@ -65,7 +66,7 @@ jobs:
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_preflight_validation.py
 
-      - name: Read-only recovery dry-run (no task mutations or dispatch)
+      - name: Run recovery watchdog (dry-run by default; recovery requires explicit approval)
         env:
           GITHUB_ACTIONS: "true"
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
