@@ -488,3 +488,99 @@ def test_runtime_retains_runner_lease_manager_when_shutdown_release_is_unconfirm
         runtime.shutdown()
 
     assert runtime.runner_lease_manager is manager
+
+
+def _prepare_shutdown_runtime():
+    runtime = ArchitectureRuntime()
+    events = []
+
+    class SessionManager:
+        def finish(self, owner, queue_pending):
+            events.append(("finish", owner, queue_pending))
+
+    class WorkerManager:
+        workers = {"worker-a": object(), "worker-b": object()}
+        status = {"worker-a": "READY", "worker-b": "READY"}
+
+        def stop(self, worker_id):
+            events.append(("stop", worker_id))
+            self.status[worker_id] = "STOPPED"
+
+    class RunnerLease:
+        def release(self):
+            events.append(("release",))
+            return {"success": True, "released": True}
+
+    runtime.initialized = True
+    runtime.session_manager = SessionManager()
+    runtime.runner_session = {"status": "RUNNING"}
+    runtime.worker_manager = WorkerManager()
+    runtime.runner_lease_manager = RunnerLease()
+    runtime.save_state = lambda: events.append(("save_state",))
+    runtime.task_manager = type(
+        "TaskManager",
+        (),
+        {"list_tasks": lambda self, status: []},
+    )()
+    return runtime, events
+
+
+def test_shutdown_stops_workers_and_releases_global_lease_after_checkpoint_failure():
+    runtime, events = _prepare_shutdown_runtime()
+
+    def fail_save_state():
+        events.append(("save_state",))
+        raise RuntimeError("checkpoint backend unavailable")
+
+    runtime.save_state = fail_save_state
+
+    with pytest.raises(RuntimeError, match="checkpoint backend unavailable"):
+        runtime.shutdown()
+
+    assert ("finish",) not in events
+    assert ("stop", "worker-a") in events
+    assert ("stop", "worker-b") in events
+    assert events[-1] == ("release",)
+    assert runtime.initialized is False
+    assert runtime.runner_lease_manager is None
+
+
+def test_shutdown_attempts_all_workers_and_lease_release_after_worker_stop_error():
+    runtime, events = _prepare_shutdown_runtime()
+    original_stop = runtime.worker_manager.stop
+
+    def flaky_stop(worker_id):
+        events.append(("stop", worker_id))
+        if worker_id == "worker-a":
+            raise RuntimeError("worker stop failed")
+        runtime.worker_manager.status[worker_id] = "STOPPED"
+
+    runtime.worker_manager.stop = flaky_stop
+
+    with pytest.raises(RuntimeError, match="worker stop failed"):
+        runtime.shutdown()
+
+    assert ("finish", "runner-owner", False) not in events
+    assert ("stop", "worker-a") in events
+    assert ("stop", "worker-b") in events
+    assert events[-1] == ("release",)
+    assert runtime.initialized is False
+
+
+def test_shutdown_retains_global_lease_manager_when_release_fails_after_other_cleanup():
+    runtime, events = _prepare_shutdown_runtime()
+
+    class UnconfirmedRelease:
+        def release(self):
+            events.append(("release",))
+            raise RuntimeError("lease release unconfirmed")
+
+    manager = UnconfirmedRelease()
+    runtime.runner_lease_manager = manager
+
+    with pytest.raises(RuntimeError, match="lease release unconfirmed"):
+        runtime.shutdown()
+
+    assert events[-1] == ("release",)
+    assert runtime.runner_lease_manager is manager
+    assert runtime.initialized is False
