@@ -573,6 +573,8 @@ def test_shutdown_retains_global_lease_manager_when_release_fails_after_other_cl
     runtime, events = _prepare_shutdown_runtime()
 
     class UnconfirmedRelease:
+        owner = "runner-owner"
+
         def release(self):
             events.append(("release",))
             raise RuntimeError("lease release unconfirmed")
