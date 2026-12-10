@@ -437,6 +437,36 @@ def test_single_runner_recovery_retries_stale_task_after_lease_expires():
     assert recovery.recover_task(task["task_id"]) is None
 
 
+def test_recovery_raises_when_task_lease_release_is_unconfirmed():
+    storage, manager, lifecycle, retry, engine = make_engine()
+    task = manager.create_task("demo")
+    lifecycle.mark_running(task["task_id"])
+
+    recovery_time = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    class UnconfirmedReleaseStorage(FakeLeaseStorage):
+        def lease_release(self, task_id, owner, lease_seconds=60):
+            del task_id, owner, lease_seconds
+            return {"success": True, "released": False}
+
+    lease_storage = UnconfirmedReleaseStorage({"success": True, "active": False})
+    retry.clock = lambda: recovery_time
+    recovery = RecoveryController(
+        manager,
+        lifecycle,
+        retry,
+        stale_after_seconds=1,
+        clock=lambda: recovery_time,
+        lease_storage=lease_storage,
+    )
+
+    with pytest.raises(RuntimeError, match="lease release was not confirmed"):
+        recovery.recover_task(task["task_id"])
+
+    assert manager.get_task(task["task_id"])["status"] == "RETRY"
+    assert lease_storage.result["active"] is True
+
+
 def test_recovery_does_not_touch_stale_task_while_lease_is_active():
     storage, manager, lifecycle, retry, engine = make_engine()
     task = manager.create_task("demo")
