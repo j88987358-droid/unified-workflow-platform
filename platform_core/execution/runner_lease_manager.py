@@ -40,7 +40,8 @@ class RunnerLeaseManager:
         if not result.get("acquired"):
             raise RuntimeError("Another runner currently holds the global runner lease")
         self.fencing_token = result.get("fencing_token")
-        if not isinstance(self.fencing_token, int) or self.fencing_token < 1:
+        # bool is a subclass of int in Python; require an actual positive integer.
+        if type(self.fencing_token) is not int or self.fencing_token < 1:
             raise RuntimeError("Global runner lease returned an invalid fencing token")
 
         self._stop.clear()
