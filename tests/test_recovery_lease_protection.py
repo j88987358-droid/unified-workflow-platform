@@ -367,3 +367,55 @@ def test_lease_inspection_backend_error_fails_closed_for_stale_scan():
 
     assert controller.is_stale(task) is False
     assert controller.find_stale_tasks() == []
+
+
+def test_recovery_fails_closed_when_lease_release_is_not_confirmed():
+    task = make_stale_task()
+
+    class UnconfirmedReleaseStorage(FakeDistributedLeaseStorage):
+        def lease_release(self, task_id, owner, lease_seconds=180):
+            self.release_calls.append({
+                "task_id": task_id,
+                "owner": owner,
+                "lease_seconds": lease_seconds,
+            })
+            return {"success": True, "released": False}
+
+    lease = UnconfirmedReleaseStorage()
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    import pytest
+    with pytest.raises(RuntimeError, match="release was not confirmed"):
+        controller.recover_task("task-001")
+
+    # Recovery may have safely transitioned the task, but the caller must not
+    # treat the operation as cleanly completed while its lease is unconfirmed.
+    assert task_manager.get_task("task-001")["status"] == "FAILED"
+    assert lifecycle.failed_tasks == ["task-001"]
+    assert retry.handled_tasks == ["task-001"]
+    assert len(lease.release_calls) == 1
+
+
+def test_recovery_surfaces_lease_release_backend_exception():
+    task = make_stale_task()
+
+    class ReleaseExceptionStorage(FakeDistributedLeaseStorage):
+        def lease_release(self, task_id, owner, lease_seconds=180):
+            self.release_calls.append({
+                "task_id": task_id,
+                "owner": owner,
+                "lease_seconds": lease_seconds,
+            })
+            raise RuntimeError("release backend unavailable")
+
+    lease = ReleaseExceptionStorage()
+    controller, task_manager, lifecycle, retry = make_controller_with_lease(task, lease)
+
+    import pytest
+    with pytest.raises(RuntimeError, match="release could not be confirmed"):
+        controller.recover_task("task-001")
+
+    assert task_manager.get_task("task-001")["status"] == "FAILED"
+    assert lifecycle.failed_tasks == ["task-001"]
+    assert retry.handled_tasks == ["task-001"]
+    assert len(lease.release_calls) == 1
