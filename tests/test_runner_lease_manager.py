@@ -169,6 +169,33 @@ def test_runner_lease_rejects_non_positive_or_non_integer_fencing_tokens(token):
     assert manager._thread is None
 
 
+def test_runner_lease_release_can_be_retried_after_storage_failure():
+    class FlakyReleaseStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.release_attempts = 0
+
+        def runner_lease_release(self, owner, fencing_token):
+            self.release_attempts += 1
+            if self.release_attempts == 1:
+                raise RuntimeError("temporary storage failure")
+            return super().runner_lease_release(owner, fencing_token)
+
+    storage = FlakyReleaseStorage()
+    manager = RunnerLeaseManager(storage, owner="retry-release-runner")
+    manager.acquire()
+    token = manager.fencing_token
+
+    with pytest.raises(RuntimeError, match="temporary storage failure"):
+        manager.release()
+
+    assert manager._started is False
+    assert manager.fencing_token == token
+    assert manager.release()["released"] is True
+    assert storage.release_attempts == 2
+    assert manager.fencing_token is None
+
+
 def test_runner_lease_accepts_positive_integer_fencing_token():
     class ValidTokenStorage(InMemoryStorage):
         def runner_lease_acquire(self, owner, lease_seconds):
