@@ -208,3 +208,33 @@ def test_runner_lease_accepts_positive_integer_fencing_token():
         assert manager.fencing_token == 7
     finally:
         manager.release()
+
+def test_invalid_acquired_fence_is_not_released_with_untrusted_token():
+    class MalformedAcquireStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.release_calls = 0
+            self.actual_token = None
+
+        def runner_lease_acquire(self, owner, lease_seconds):
+            result = super().runner_lease_acquire(owner, lease_seconds)
+            self.actual_token = result["fencing_token"]
+            result["fencing_token"] = True
+            return result
+
+        def runner_lease_release(self, owner, fencing_token):
+            self.release_calls += 1
+            return super().runner_lease_release(owner, fencing_token)
+
+    storage = MalformedAcquireStorage()
+    manager = RunnerLeaseManager(storage, owner="malformed-token-runner")
+
+    with pytest.raises(RuntimeError, match="invalid fencing token"):
+        manager.acquire()
+
+    # Do not attempt release with an untrusted token: the backend requires
+    # an exact owner + fence match. The lease remains bounded by its TTL.
+    assert storage.release_calls == 0
+    assert storage.runner_lease_check("malformed-token-runner", storage.actual_token)["valid"] is True
+    assert manager._started is False
+    assert manager._thread is None
