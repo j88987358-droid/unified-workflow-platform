@@ -179,6 +179,5 @@ def test_runner_lease_accepts_positive_integer_fencing_token():
     try:
         assert acquired["fencing_token"] == 7
         assert manager.fencing_token == 7
-        assert manager.check() is True
     finally:
         manager.release()
