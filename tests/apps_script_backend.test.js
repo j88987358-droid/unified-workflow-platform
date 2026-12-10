@@ -121,6 +121,44 @@ test('fenced compare-and-set rejects stale owner and accepts current global fenc
   assert.equal(staleToken.error, 'STALE_RUNNER_FENCE');
 });
 
+test('global fencing APIs reject boolean and coerced fencing tokens', () => {
+  const invalidAcquire = call('runner_lease_acquire', {
+    owner: 'boolean-token-acquire', fencing_token: true, lease_seconds: 180
+  });
+  assert.equal(invalidAcquire.success, false);
+  assert.match(invalidAcquire.error, /fencing_token must be a positive integer/);
+
+  const acquired = call('runner_lease_acquire', {
+    owner: 'strict-token-runner', lease_seconds: 180
+  });
+  assert.equal(acquired.acquired, true);
+
+  for (const invalidToken of [true, false, '1', 1.5, null]) {
+    const rejectedCheck = call('runner_lease_check', {
+      owner: 'strict-token-runner', fencing_token: invalidToken
+    });
+    assert.equal(rejectedCheck.success, false);
+    assert.match(rejectedCheck.error, /fencing_token must be a positive integer/);
+
+    const rejectedRelease = call('runner_lease_release', {
+      owner: 'strict-token-runner', fencing_token: invalidToken
+    });
+    assert.equal(rejectedRelease.success, false);
+    assert.match(rejectedRelease.error, /fencing_token must be a positive integer/);
+  }
+
+  const rejectedFencedWrite = call('fenced_compare_and_set', {
+    key: 'boolean-fence-key', owner: 'strict-token-runner',
+    fencing_token: true, expected_revision: 0, new_value: { unsafe: true }
+  });
+  assert.equal(rejectedFencedWrite.success, false);
+  assert.match(rejectedFencedWrite.error, /fencing_token must be a positive integer/);
+
+  assert.equal(call('runner_lease_release', {
+    owner: 'strict-token-runner', fencing_token: acquired.fencing_token
+  }).released, true);
+});
+
 test('compare-and-set write requires valid API token', () => {
   const denied = call('compare_and_set', { key: 'secure', expected_revision: 0, new_value: { x: 1 } }, 'bad-token');
   assert.equal(denied.success, false);

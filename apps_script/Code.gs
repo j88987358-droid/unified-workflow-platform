@@ -98,8 +98,8 @@ function compareAndSetValue_(ss, body) {
 function fencedCompareAndSetValue_(ss, body) {
   requireString_(body.key, 'key');
   requireString_(body.owner, 'owner');
-  var token = Number(body.fencing_token);
-  if (!isFinite(token) || token < 1 || Math.floor(token) !== token) throw new Error('fencing_token must be a positive integer');
+  var token = body.fencing_token;
+  if (typeof token !== 'number' || !isFinite(token) || token < 1 || Math.floor(token) !== token) throw new Error('fencing_token must be a positive integer');
   if (body.expected_revision === undefined || body.new_value === undefined) throw new Error('expected_revision and new_value are required');
 
   // doPost holds the project-wide ScriptLock for this entire dispatch.
@@ -225,13 +225,17 @@ function leaseRelease_(ss, body) {
   return { success: true, released: true };
 }
 
-function runnerLeaseParams_(body) {
+function runnerLeaseParams_(body, requireFencingToken) {
   requireString_(body.owner, 'owner');
   var seconds = Number(body.lease_seconds || 180);
   if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
-  var token = Number(body.fencing_token);
-  if (body.fencing_token !== undefined && (!isFinite(token) || token < 1 || Math.floor(token) !== token)) throw new Error('fencing_token must be a positive integer');
-  return { owner: String(body.owner), seconds: Math.floor(seconds), fencingToken: token };
+  var hasToken = body.fencing_token !== undefined;
+  var token = body.fencing_token;
+  if ((requireFencingToken && !hasToken) ||
+      (hasToken && (typeof token !== 'number' || !isFinite(token) || token < 1 || Math.floor(token) !== token))) {
+    throw new Error('fencing_token must be a positive integer');
+  }
+  return { owner: String(body.owner), seconds: Math.floor(seconds), fencingToken: hasToken ? token : null };
 }
 
 function runnerLeaseSheet_(ss) {
@@ -239,7 +243,7 @@ function runnerLeaseSheet_(ss) {
 }
 
 function runnerLeaseAcquire_(ss, body) {
-  var p = runnerLeaseParams_(body);
+  var p = runnerLeaseParams_(body, false);
   var sheet = runnerLeaseSheet_(ss);
   var row = findRow_(sheet, 1, 'platform');
   var now = Date.now();
@@ -261,7 +265,7 @@ function runnerLeaseAcquire_(ss, body) {
 }
 
 function runnerLeaseHeartbeat_(ss, body) {
-  var p = runnerLeaseParams_(body);
+  var p = runnerLeaseParams_(body, true);
   var sheet = runnerLeaseSheet_(ss);
   var row = findRow_(sheet, 1, 'platform');
   if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };

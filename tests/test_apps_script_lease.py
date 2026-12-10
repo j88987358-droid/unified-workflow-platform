@@ -137,3 +137,16 @@ def test_existing_storage_methods_preserved(storage):
     assert payload["action"] == "set"
     assert payload["key"] == "test-key"
     assert payload["value"] == {"value": 123}
+
+
+
+@pytest.mark.parametrize("fencing_token", [True, False, "1", 1.0, 0, -1, None])
+def test_fenced_atomic_update_rejects_invalid_token_types_before_request(storage, fencing_token):
+    instance, session = storage
+
+    with pytest.raises(ValueError, match="valid owner and fencing_token"):
+        instance.fenced_atomic_update(
+            "key", lambda value: value, "runner-a", fencing_token
+        )
+
+    assert session.calls == []
