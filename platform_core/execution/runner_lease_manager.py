@@ -36,6 +36,10 @@ class RunnerLeaseManager:
     def acquire(self):
         if self._started:
             raise RuntimeError("Global runner lease is already held by this manager")
+        if self.fencing_token is not None:
+            raise RuntimeError(
+                "Global runner lease cleanup is pending; release must be confirmed before reacquiring"
+            )
         result = self.storage.runner_lease_acquire(self.owner, self.lease_seconds)
         if result.get("acquired") is not True:
             raise RuntimeError("Another runner currently holds the global runner lease")

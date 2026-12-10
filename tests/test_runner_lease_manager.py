@@ -414,6 +414,10 @@ def test_runner_lease_start_failure_keeps_fence_when_cleanup_is_unconfirmed(monk
     assert manager._started is False
     assert manager._thread is None
 
+    with pytest.raises(RuntimeError, match="cleanup is pending"):
+        manager.acquire()
+    assert storage.release_attempts == 1
+
     assert manager.release()["released"] is True
     assert storage.release_attempts == 2
     assert manager.fencing_token is None
