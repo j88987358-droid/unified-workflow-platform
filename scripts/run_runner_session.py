@@ -182,7 +182,7 @@ def run_session():
         print(f"runner_task_status_before={_task_status_counts(runtime.task_manager)}")
 
         while True:
-            pending_before = _pending_work(runtime.task_manager, runtime.lease_storage)
+            pending_before = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
             if pending_before and registration["worker_count"] == 0:
                 raise RuntimeError(
                     "Persistent tasks exist but no approved worker is registered."
