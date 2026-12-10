@@ -32,12 +32,16 @@ def _load_approved_workers(approval_file=APPROVAL_FILE):
 
 
 def _validate_worker(worker_id, worker_root=WORKER_ROOT):
-    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", worker_id):
+    if (
+        not isinstance(worker_id, str)
+        or worker_id in {".", ".."}
+        or not re.fullmatch(r"[a-zA-Z0-9_.-]+", worker_id)
+    ):
         raise ValueError(f"Invalid approved worker ID: {worker_id!r}")
 
-    worker_dir = (Path(worker_root) / worker_id).resolve()
     root = Path(worker_root).resolve()
-    if not worker_dir.is_relative_to(root):
+    worker_dir = (root / worker_id).resolve()
+    if worker_dir == root or not worker_dir.is_relative_to(root):
         raise ValueError(f"Worker path escapes approved worker directory: {worker_id}")
 
     manifest_path = worker_dir / "worker.json"
