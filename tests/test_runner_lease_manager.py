@@ -201,6 +201,11 @@ def test_runner_lease_accepts_positive_integer_fencing_token():
         def runner_lease_acquire(self, owner, lease_seconds):
             return {"acquired": True, "owner": owner, "fencing_token": 7}
 
+        def runner_lease_release(self, owner, fencing_token):
+            # This test isolates manager-side token validation; the fake
+            # acquisition does not create a matching backend lease.
+            return {"success": True, "released": True}
+
     manager = RunnerLeaseManager(ValidTokenStorage(), owner="valid-token-runner")
     acquired = manager.acquire()
     try:
