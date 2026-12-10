@@ -37,8 +37,10 @@ class RunnerLeaseManager:
         if self._started:
             raise RuntimeError("Global runner lease is already held by this manager")
         result = self.storage.runner_lease_acquire(self.owner, self.lease_seconds)
-        if not result.get("acquired"):
+        if result.get("acquired") is not True:
             raise RuntimeError("Another runner currently holds the global runner lease")
+        if result.get("owner") != self.owner:
+            raise RuntimeError("Global runner lease returned an unexpected owner")
         self.fencing_token = result.get("fencing_token")
         # bool is a subclass of int in Python; require an actual positive integer.
         if type(self.fencing_token) is not int or self.fencing_token < 1:
