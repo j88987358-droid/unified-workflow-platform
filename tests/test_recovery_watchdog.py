@@ -187,3 +187,41 @@ def test_watchdog_binds_recovery_mutations_to_global_runner_fence(monkeypatch):
         owner == "watchdog-owner" and fencing_token == 1
         for owner, fencing_token, _key in storage.fenced_calls
     )
+
+
+def test_watchdog_main_defaults_to_read_only_dry_run(monkeypatch):
+    called = []
+    expected = {
+        "mode": "dry_run",
+        "read_only": True,
+        "stale_recovery_candidates": 2,
+    }
+    monkeypatch.delenv("UWP_RECOVERY_MODE", raising=False)
+    monkeypatch.delenv("UWP_RECOVERY_APPROVED", raising=False)
+    monkeypatch.setattr(watchdog, "run_watchdog_dry_run", lambda: called.append("dry_run") or expected)
+    monkeypatch.setattr(watchdog, "run_watchdog", lambda: pytest.fail("mutating recovery must not run"))
+    assert watchdog.main() == expected
+    assert called == ["dry_run"]
+
+
+def test_watchdog_main_blocks_recovery_without_explicit_approval(monkeypatch):
+    monkeypatch.setenv("UWP_RECOVERY_MODE", "recover")
+    monkeypatch.setenv("UWP_RECOVERY_APPROVED", "false")
+    monkeypatch.setattr(watchdog, "run_watchdog", lambda: pytest.fail("approval gate must block recovery"))
+    with pytest.raises(RuntimeError, match="Mutating recovery is disabled"):
+        watchdog.main()
+
+
+def test_watchdog_main_runs_recovery_only_after_explicit_approval(monkeypatch):
+    expected = {
+        "skipped": False,
+        "recovered_count": 1,
+        "successor_requested": True,
+    }
+    monkeypatch.setenv("UWP_RECOVERY_MODE", "recover")
+    monkeypatch.setenv("UWP_RECOVERY_APPROVED", "true")
+    calls = []
+    monkeypatch.setattr(watchdog, "run_watchdog", lambda: calls.append("recover") or expected)
+    monkeypatch.setattr(watchdog, "run_watchdog_dry_run", lambda: pytest.fail("dry-run path not expected"))
+    assert watchdog.main() == expected
+    assert calls == ["recover"]
