@@ -340,3 +340,35 @@ def test_runner_lease_heartbeat_rejects_non_boolean_valid_response():
     assert isinstance(manager._error, RuntimeError)
     assert "RUNNER_LEASE_HEARTBEAT_REJECTED" in str(manager._error)
     assert manager._stop.stopped is True
+
+
+@pytest.mark.parametrize("release_response", [
+    {"success": True, "released": False},
+    {"success": True, "released": "true"},
+    {"success": True},
+])
+def test_runner_lease_release_requires_explicit_confirmation_and_is_retryable(release_response):
+    class UnconfirmedReleaseStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.release_attempts = 0
+
+        def runner_lease_release(self, owner, fencing_token):
+            self.release_attempts += 1
+            if self.release_attempts == 1:
+                return release_response
+            return super().runner_lease_release(owner, fencing_token)
+
+    storage = UnconfirmedReleaseStorage()
+    manager = RunnerLeaseManager(storage, owner="unconfirmed-release-runner")
+    manager.acquire()
+    token = manager.fencing_token
+
+    with pytest.raises(RuntimeError, match="release was not confirmed"):
+        manager.release()
+
+    assert manager._started is False
+    assert manager.fencing_token == token
+    assert manager.release()["released"] is True
+    assert storage.release_attempts == 2
+    assert manager.fencing_token is None
