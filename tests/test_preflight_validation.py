@@ -101,3 +101,29 @@ def test_preflight_rejects_unapproved_worker_path_escape(tmp_path, monkeypatch):
             approval_file=approvals,
             worker_root=tmp_path / "workers",
         )
+
+
+@pytest.mark.parametrize("worker_id", [".", ".."])
+def test_worker_validation_rejects_dot_path_ids(tmp_path, worker_id):
+    root = tmp_path / "workers"
+    root.mkdir()
+
+    with pytest.raises(ValueError, match="Invalid approved worker ID"):
+        preflight._validate_worker(worker_id, worker_root=root)
+
+
+def test_worker_validation_rejects_symlink_escape(tmp_path):
+    root = tmp_path / "workers"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "worker.json").write_text("{}", encoding="utf-8")
+    link = root / "linked_worker"
+
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Symlinks are unavailable on this platform: {exc}")
+
+    with pytest.raises(ValueError, match="escapes approved worker directory"):
+        preflight._validate_worker("linked_worker", worker_root=root)
