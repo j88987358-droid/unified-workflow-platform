@@ -434,8 +434,10 @@ class ArchitectureRuntime:
             self.initialized = False
             if self.runner_lease_manager is not None:
                 manager = self.runner_lease_manager
-                self.runner_lease_manager = None
                 manager.release()
+                # Keep the manager attached if release is unconfirmed so a
+                # caller can retry cleanup while the fencing token is retained.
+                self.runner_lease_manager = None
 
     def _require_initialized(self):
         if not self.initialized:

@@ -456,3 +456,20 @@ def test_recovery_does_not_touch_stale_task_while_lease_is_active():
     assert recovery.recover_task(task["task_id"]) is None
     assert manager.get_task(task["task_id"])["status"] == "RUNNING"
     assert recovery.get_recovery_history(task["task_id"]) == []
+
+
+
+def test_runtime_retains_runner_lease_manager_when_shutdown_release_is_unconfirmed():
+    runtime = ArchitectureRuntime()
+
+    class UnconfirmedReleaseManager:
+        def release(self):
+            raise RuntimeError("Global runner lease release was not confirmed")
+
+    manager = UnconfirmedReleaseManager()
+    runtime.runner_lease_manager = manager
+
+    with pytest.raises(RuntimeError, match="release was not confirmed"):
+        runtime.shutdown()
+
+    assert runtime.runner_lease_manager is manager
