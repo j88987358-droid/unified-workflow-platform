@@ -153,3 +153,32 @@ def test_checkpoint_delete_uses_global_fencing_context():
     manager = CheckpointManager(storage, fencing_context=("runner-old", 1))
     with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
         manager.delete("checkpoint-1")
+
+
+@pytest.mark.parametrize("token", [True, False, 0, -1, "1", 1.0, None])
+def test_runner_lease_rejects_non_positive_or_non_integer_fencing_tokens(token):
+    class InvalidTokenStorage(InMemoryStorage):
+        def runner_lease_acquire(self, owner, lease_seconds):
+            return {"acquired": True, "fencing_token": token}
+
+    manager = RunnerLeaseManager(InvalidTokenStorage(), owner="invalid-token-runner")
+    with pytest.raises(RuntimeError, match="invalid fencing token"):
+        manager.acquire()
+
+    assert manager._started is False
+    assert manager._thread is None
+
+
+def test_runner_lease_accepts_positive_integer_fencing_token():
+    class ValidTokenStorage(InMemoryStorage):
+        def runner_lease_acquire(self, owner, lease_seconds):
+            return {"acquired": True, "fencing_token": 7}
+
+    manager = RunnerLeaseManager(ValidTokenStorage(), owner="valid-token-runner")
+    acquired = manager.acquire()
+    try:
+        assert acquired["fencing_token"] == 7
+        assert manager.fencing_token == 7
+        assert manager.check() is True
+    finally:
+        manager.release()
