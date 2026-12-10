@@ -435,8 +435,20 @@ class ArchitectureRuntime:
                 except Exception as exc:
                     remember_error(exc)
 
-                # A failed checkpoint must not be represented as a clean
-                # handoff. Leave the session resumable through lease takeover.
+                # Stop every ready worker before finalizing the session.
+                # A worker-stop failure must leave the session resumable rather
+                # than recording a clean completion/handoff.
+                for worker_id in list(
+                    self.worker_manager.workers.keys()
+                ):
+                    if self.worker_manager.status.get(worker_id) == "READY":
+                        try:
+                            self.worker_manager.stop(worker_id)
+                        except Exception as exc:
+                            remember_error(exc)
+
+                # Only finalize after checkpoint persistence and all worker
+                # shutdowns have been confirmed.
                 if (
                     first_error is None
                     and self.session_manager is not None
@@ -455,17 +467,6 @@ class ArchitectureRuntime:
                         self.runner_session = None
                     except Exception as exc:
                         remember_error(exc)
-
-                # Always attempt to stop every ready worker, even if state
-                # persistence or session finalization failed.
-                for worker_id in list(
-                    self.worker_manager.workers.keys()
-                ):
-                    if self.worker_manager.status.get(worker_id) == "READY":
-                        try:
-                            self.worker_manager.stop(worker_id)
-                        except Exception as exc:
-                            remember_error(exc)
         finally:
             self.initialized = False
             if self.runner_lease_manager is not None:
