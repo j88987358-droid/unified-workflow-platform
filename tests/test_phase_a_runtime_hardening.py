@@ -586,3 +586,36 @@ def test_shutdown_retains_global_lease_manager_when_release_fails_after_other_cl
     assert events[-1] == ("release",)
     assert runtime.runner_lease_manager is manager
     assert runtime.initialized is False
+
+
+@pytest.mark.parametrize("pending_status", ["PENDING", "RETRY", "RUNNING"])
+def test_shutdown_persists_pending_handoff_before_stopping_workers_and_releasing_lease(
+    pending_status,
+):
+    runtime, events = _prepare_shutdown_runtime()
+
+    def list_tasks(status):
+        return [{"task_id": "task-1"}] if status == pending_status else []
+
+    runtime.task_manager.list_tasks = list_tasks
+
+    runtime.shutdown()
+
+    finish_index = next(i for i, event in enumerate(events) if event[0] == "finish")
+    stop_indices = [i for i, event in enumerate(events) if event[0] == "stop"]
+    release_index = next(i for i, event in enumerate(events) if event[0] == "release")
+
+    assert events[finish_index] == ("finish", "runner-owner", True)
+    assert finish_index < min(stop_indices)
+    assert max(stop_indices) < release_index
+    assert runtime.runner_session is None
+    assert runtime.runner_lease_manager is None
+
+
+def test_shutdown_marks_session_completed_when_no_tasks_remain():
+    runtime, events = _prepare_shutdown_runtime()
+
+    runtime.shutdown()
+
+    assert ("finish", "runner-owner", False) in events
+    assert events[-1] == ("release",)
