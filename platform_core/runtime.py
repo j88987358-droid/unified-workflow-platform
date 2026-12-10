@@ -415,36 +415,72 @@ class ArchitectureRuntime:
         return self.reporter.generate(results)
 
     def shutdown(self):
+        """Persist session state, stop workers, then release the global lease.
+
+        Cleanup is best-effort across every stage: a checkpoint/session error
+        must not prevent worker shutdown or the final lease-release attempt.
+        The first error is re-raised after all cleanup actions have been tried.
+        """
+        first_error = None
+
+        def remember_error(exc):
+            nonlocal first_error
+            if first_error is None:
+                first_error = exc
+
         try:
             if self.initialized:
-                self.save_state()
-                if self.session_manager is not None and self.runner_session is not None:
-                    pending = bool(
-                        self.task_manager.list_tasks(status="PENDING")
-                        or self.task_manager.list_tasks(status="RETRY")
-                        or self.task_manager.list_tasks(status="RUNNING")
-                    )
-                    self.session_manager.finish(
-                        self.runner_lease_manager.owner,
-                        queue_pending=pending,
-                    )
-                    self.runner_session = None
+                try:
+                    self.save_state()
+                except Exception as exc:
+                    remember_error(exc)
 
+                # A failed checkpoint must not be represented as a clean
+                # handoff. Leave the session resumable through lease takeover.
+                if (
+                    first_error is None
+                    and self.session_manager is not None
+                    and self.runner_session is not None
+                ):
+                    try:
+                        pending = bool(
+                            self.task_manager.list_tasks(status="PENDING")
+                            or self.task_manager.list_tasks(status="RETRY")
+                            or self.task_manager.list_tasks(status="RUNNING")
+                        )
+                        self.session_manager.finish(
+                            self.runner_lease_manager.owner,
+                            queue_pending=pending,
+                        )
+                        self.runner_session = None
+                    except Exception as exc:
+                        remember_error(exc)
+
+                # Always attempt to stop every ready worker, even if state
+                # persistence or session finalization failed.
                 for worker_id in list(
                     self.worker_manager.workers.keys()
                 ):
-                    if self.worker_manager.status.get(
-                        worker_id
-                    ) == "READY":
-                        self.worker_manager.stop(worker_id)
+                    if self.worker_manager.status.get(worker_id) == "READY":
+                        try:
+                            self.worker_manager.stop(worker_id)
+                        except Exception as exc:
+                            remember_error(exc)
         finally:
             self.initialized = False
             if self.runner_lease_manager is not None:
                 manager = self.runner_lease_manager
-                manager.release()
-                # Keep the manager attached if release is unconfirmed so a
-                # caller can retry cleanup while the fencing token is retained.
-                self.runner_lease_manager = None
+                try:
+                    manager.release()
+                except Exception as exc:
+                    remember_error(exc)
+                else:
+                    # Keep the manager attached if release is unconfirmed so
+                    # callers can retry cleanup with its fencing token intact.
+                    self.runner_lease_manager = None
+
+        if first_error is not None:
+            raise first_error
 
     def _require_initialized(self):
         if not self.initialized:
