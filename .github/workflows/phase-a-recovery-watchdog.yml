@@ -43,6 +43,13 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-persistence.txt
 
+      - name: Run read-only production preflight
+        env:
+          GITHUB_ACTIONS: "true"
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+        run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_preflight_validation.py
+
       - name: Read-only recovery dry-run (no task mutations or dispatch)
         env:
           GITHUB_ACTIONS: "true"
