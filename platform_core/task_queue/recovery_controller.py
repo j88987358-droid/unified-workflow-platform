@@ -279,15 +279,23 @@ class RecoveryController:
         finally:
             if lease_acquired:
                 try:
-                    self.lease_storage.lease_release(
+                    release_result = self.lease_storage.lease_release(
                         task_id=task_id,
                         owner=recovery_owner,
                         lease_seconds=60,
                     )
-                except Exception:
-                    # A failed release leaves only a short-lived lease; never
-                    # mask the recovery result with cleanup errors.
-                    pass
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Recovery task lease release could not be confirmed"
+                    ) from exc
+                if (
+                    not isinstance(release_result, dict)
+                    or release_result.get("success") is not True
+                    or release_result.get("released") is not True
+                ):
+                    raise RuntimeError(
+                        "Recovery task lease release was not confirmed"
+                    )
 
     def recover_stale_tasks(self, limit=100):
         stale_tasks = self.find_stale_tasks(
