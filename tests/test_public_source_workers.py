@@ -260,3 +260,78 @@ def test_hackernews_worker_normalizes_urls_before_shared_storage_upsert(monkeypa
     assert len(storage.records) == 1
     assert storage.records[0]["url"] == expected_url
     assert storage.records[0]["raw_payload"]["url"] == expected_url
+
+
+
+def test_hackernews_worker_skips_deleted_dead_and_non_story_items():
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_worker_filters_unavailable_items",
+    )
+
+    class MixedItemsSession(FakeHTTPSession):
+        def get(self, url, timeout):
+            if url.endswith("/topstories.json"):
+                return FakeResponse([201, 202, 203, 204])
+            story_id = int(url.rsplit("/", 1)[-1].split(".", 1)[0])
+            items = {
+                201: {
+                    "id": 201, "type": "story", "title": "Available",
+                    "by": "writer", "time": 1700000000, "score": 7,
+                    "descendants": 1,
+                },
+                202: {
+                    "id": 202, "type": "story", "title": "Deleted",
+                    "deleted": True,
+                },
+                203: {
+                    "id": 203, "type": "story", "title": "Dead",
+                    "dead": True,
+                },
+                204: {
+                    "id": 204, "type": "comment", "text": "Not a story",
+                },
+            }
+            return FakeResponse(items[story_id])
+
+    storage = InMemoryStorage()
+    worker = module.HackerNewsCollectorWorker()
+    worker.initialize({"storage": storage})
+    worker.session = MixedItemsSession()
+
+    result = worker.execute({"payload": {"data": {"limit": 4}}})
+
+    assert result["requested"] == 4
+    assert result["saved"] == 1
+    assert ("monitor_item", "hackernews", "201") in storage.data
+    assert ("monitor_item", "hackernews", "202") not in storage.data
+    assert ("monitor_item", "hackernews", "203") not in storage.data
+    assert ("monitor_item", "hackernews", "204") not in storage.data
+
+
+def test_hackernews_worker_uses_item_page_when_story_has_no_external_url():
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_worker_missing_external_url",
+    )
+
+    class NoUrlSession(FakeHTTPSession):
+        def get(self, url, timeout):
+            if url.endswith("/topstories.json"):
+                return FakeResponse([301])
+            return FakeResponse({
+                "id": 301, "type": "story", "title": "Ask HN",
+                "by": "writer", "time": 1700000000, "score": 3,
+                "descendants": 0, "url": None,
+            })
+
+    storage = InMemoryStorage()
+    worker = module.HackerNewsCollectorWorker()
+    worker.initialize({"storage": storage})
+    worker.session = NoUrlSession()
+
+    result = worker.execute({"payload": {"data": {"limit": 1}}})
+
+    assert result["saved"] == 1
+    saved = storage.data[("monitor_item", "hackernews", "301")]
+    assert saved["url"] == "https://news.ycombinator.com/item?id=301"
