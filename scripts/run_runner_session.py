@@ -198,10 +198,10 @@ def run_session():
                 f"checkpoint_updated_at={checkpoint_state.get('updated_at')}"
             )
             if result.get("handoff_required"):
-                successor_needed = _pending_work(runtime.task_manager)
+                successor_needed = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
                 break
 
-            pending_after = _pending_work(runtime.task_manager)
+            pending_after = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
             if not pending_after:
                 break
 
