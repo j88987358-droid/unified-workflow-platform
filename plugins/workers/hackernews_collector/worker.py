@@ -2,6 +2,8 @@
 import os
 import re
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from platform_core.contracts.base_worker import BaseWorker
 from platform_core.monitoring.monitoring_repository import MonitoringRepository
@@ -41,6 +43,20 @@ class HackerNewsCollectorWorker(BaseWorker):
             raise RuntimeError("Shared storage is required for Hacker News collection")
         self.repository = MonitoringRepository(storage)
         self.session = requests.Session()
+        retry = Retry(
+            total=4,
+            connect=4,
+            read=4,
+            status=4,
+            backoff_factor=1,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
         self.session.headers.update({"User-Agent": "UnifiedWorkflowPlatform/1.0"})
         self.limit = max(1, min(int(os.environ.get("UWP_HN_STORY_LIMIT", "30")), 100))
 
