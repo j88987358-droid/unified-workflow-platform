@@ -507,6 +507,8 @@ def _prepare_shutdown_runtime():
             self.status[worker_id] = "STOPPED"
 
     class RunnerLease:
+        owner = "runner-owner"
+
         def release(self):
             events.append(("release",))
             return {"success": True, "released": True}
