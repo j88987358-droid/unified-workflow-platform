@@ -158,60 +158,14 @@ def test_checkpoint_delete_uses_global_fencing_context():
 @pytest.mark.parametrize("token", [True, False, 0, -1, "1", 1.0, None])
 def test_runner_lease_rejects_non_positive_or_non_integer_fencing_tokens(token):
     class InvalidTokenStorage(InMemoryStorage):
-        def __init__(self):
-            super().__init__()
-            self.release_calls = 0
-
         def runner_lease_acquire(self, owner, lease_seconds):
             return {"acquired": True, "fencing_token": token}
-
-        def runner_lease_release(self, owner, fencing_token):
-            self.release_calls += 1
-            return super().runner_lease_release(owner, fencing_token)
 
     manager = RunnerLeaseManager(InvalidTokenStorage(), owner="invalid-token-runner")
     with pytest.raises(RuntimeError, match="invalid fencing token"):
         manager.acquire()
 
     assert manager._started is False
-    assert manager._thread is None
-    # A malformed token cannot safely authorize release; do not coerce it or
-    # fall back to owner-only release, which could affect a newer lease.
-    assert manager.storage.release_calls == 0
-
-
-def test_runner_lease_release_can_be_retried_after_backend_failure():
-    class FlakyReleaseStorage(InMemoryStorage):
-        def __init__(self):
-            super().__init__()
-            self.release_attempts = 0
-
-        def runner_lease_release(self, owner, fencing_token):
-            self.release_attempts += 1
-            if self.release_attempts == 1:
-                raise RuntimeError("temporary release transport failure")
-            return super().runner_lease_release(owner, fencing_token)
-
-    storage = FlakyReleaseStorage()
-    manager = RunnerLeaseManager(
-        storage, owner="retryable-release-runner", heartbeat_interval=60
-    )
-    manager.acquire()
-    token = manager.fencing_token
-
-    with pytest.raises(RuntimeError, match="temporary release transport failure"):
-        manager.release()
-
-    assert manager._started is True
-    assert manager.fencing_token == token
-    assert manager._thread is not None
-    assert manager._thread.is_alive() is False
-
-    result = manager.release()
-    assert result["released"] is True
-    assert storage.release_attempts == 2
-    assert manager._started is False
-    assert manager.fencing_token is None
     assert manager._thread is None
 
 

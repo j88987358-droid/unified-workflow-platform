@@ -119,6 +119,9 @@ test('fenced compare-and-set rejects stale owner and accepts current global fenc
   });
   assert.equal(staleToken.success, false);
   assert.equal(staleToken.error, 'STALE_RUNNER_FENCE');
+  assert.equal(call('runner_lease_release', {
+    owner: 'fenced-runner-a', fencing_token: acquired.fencing_token
+  }).released, true);
 });
 
 test('global fencing APIs reject boolean and coerced fencing tokens', () => {

@@ -279,7 +279,7 @@ function runnerLeaseHeartbeat_(ss, body) {
 }
 
 function runnerLeaseCheck_(ss, body) {
-  var p = runnerLeaseParams_(body);
+  var p = runnerLeaseParams_(body, true);
   var sheet = runnerLeaseSheet_(ss);
   var row = findRow_(sheet, 1, 'platform');
   if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
@@ -289,7 +289,7 @@ function runnerLeaseCheck_(ss, body) {
 }
 
 function runnerLeaseRelease_(ss, body) {
-  var p = runnerLeaseParams_(body);
+  var p = runnerLeaseParams_(body, true);
   var sheet = runnerLeaseSheet_(ss);
   var row = findRow_(sheet, 1, 'platform');
   if (!row) return { success: true, released: false };

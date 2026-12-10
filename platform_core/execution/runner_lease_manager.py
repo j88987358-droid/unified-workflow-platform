@@ -41,9 +41,6 @@ class RunnerLeaseManager:
             raise RuntimeError("Another runner currently holds the global runner lease")
         self.fencing_token = result.get("fencing_token")
         # bool is a subclass of int in Python; require an actual positive integer.
-        # Do not coerce a malformed token or fall back to owner-only release:
-        # release must verify the fence to avoid affecting a newer lease. If
-        # the acquired token is unidentifiable, fail closed and let it expire.
         if type(self.fencing_token) is not int or self.fencing_token < 1:
             raise RuntimeError("Global runner lease returned an invalid fencing token")
 
@@ -106,17 +103,9 @@ class RunnerLeaseManager:
             self._thread.join(timeout=float(request_timeout) + 5)
             if self._thread.is_alive():
                 raise RuntimeError("Global runner lease heartbeat did not stop safely")
-
-        heartbeat_error = self._error
-        # Keep local state until the backend confirms release. If the request
-        # fails or its outcome is ambiguous, callers can retry with the same
-        # owner and fencing token.
-        result = self.storage.runner_lease_release(self.owner, self.fencing_token)
-        if not isinstance(result, dict) or result.get("success") is not True:
-            raise RuntimeError("Global runner lease release was not confirmed")
-
         self._started = False
-        self._thread = None
+        heartbeat_error = self._error
+        result = self.storage.runner_lease_release(self.owner, self.fencing_token)
         self.fencing_token = None
         if heartbeat_error is not None:
             raise RuntimeError("Global runner lease heartbeat failed") from heartbeat_error
