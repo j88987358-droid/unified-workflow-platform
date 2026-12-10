@@ -352,7 +352,7 @@ def test_hackernews_worker_configures_retry_for_transient_api_failures():
     assert retry.connect == 4
     assert retry.read == 4
     assert retry.status == 4
-    assert retry.status_forcelist == frozenset({429, 500, 502, 503, 504})
+    assert retry.status_forcelist == (429, 500, 502, 503, 504)
     assert retry.respect_retry_after_header is True
     assert retry.allowed_methods == frozenset({"GET"})
     worker.shutdown()
