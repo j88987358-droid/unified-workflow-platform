@@ -258,3 +258,71 @@ def test_run_session_does_not_mask_initialization_error_if_shutdown_also_fails(m
     output = capsys.readouterr().err
     assert "runner_shutdown_failed_during_error=RuntimeError" in output
     assert "cleanup failed" not in output
+
+
+def test_pending_work_does_not_chain_successor_for_active_running_lease():
+    class LeaseAwareTaskManager:
+        def list_tasks(self, status):
+            if status == "RUNNING":
+                return [{"task_id": "active-task"}]
+            return []
+
+    class LeaseStorage:
+        def lease_inspect(self, task_id):
+            assert task_id == "active-task"
+            return {"success": True, "active": True}
+
+    assert runner_session._pending_work(
+        LeaseAwareTaskManager(), LeaseStorage()
+    ) is False
+
+
+def test_pending_work_recovers_running_task_when_lease_is_confirmed_inactive():
+    class LeaseAwareTaskManager:
+        def list_tasks(self, status):
+            if status == "RUNNING":
+                return [{"task_id": "orphaned-task"}]
+            return []
+
+    class LeaseStorage:
+        def lease_inspect(self, task_id):
+            assert task_id == "orphaned-task"
+            return {"success": True, "active": False}
+
+    assert runner_session._pending_work(
+        LeaseAwareTaskManager(), LeaseStorage()
+    ) is True
+
+
+def test_pending_work_fails_closed_when_running_lease_cannot_be_verified():
+    class LeaseAwareTaskManager:
+        def list_tasks(self, status):
+            if status == "RUNNING":
+                return [{"task_id": "unknown-task"}]
+            return []
+
+    class LeaseStorage:
+        def lease_inspect(self, task_id):
+            raise RuntimeError("lease backend unavailable")
+
+    assert runner_session._pending_work(
+        LeaseAwareTaskManager(), LeaseStorage()
+    ) is False
+
+
+def test_pending_work_always_recognizes_pending_or_retry_tasks():
+    class LeaseAwareTaskManager:
+        def list_tasks(self, status):
+            if status == "RETRY":
+                return [{"task_id": "retry-task"}]
+            if status == "RUNNING":
+                return [{"task_id": "active-task"}]
+            return []
+
+    class LeaseStorage:
+        def lease_inspect(self, task_id):
+            raise RuntimeError("must not inspect when retry work exists")
+
+    assert runner_session._pending_work(
+        LeaseAwareTaskManager(), LeaseStorage()
+    ) is True
