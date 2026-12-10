@@ -10,12 +10,44 @@ from platform_core.runtime import ArchitectureRuntime
 from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
 
 
-def _pending_work(task_manager):
-    return bool(
+def _pending_work(task_manager, lease_storage=None):
+    """Return whether another session can safely make progress.
+
+    PENDING/RETRY tasks are immediately resumable. RUNNING tasks are only
+    considered resumable when the distributed task lease can be inspected
+    successfully and is confirmed inactive. Active or unverifiable leases
+    must not create an endless chain of successor runners.
+    """
+    if (
         task_manager.list_tasks(status="PENDING")
         or task_manager.list_tasks(status="RETRY")
-        or task_manager.list_tasks(status="RUNNING")
-    )
+    ):
+        return True
+
+    running_tasks = task_manager.list_tasks(status="RUNNING")
+    if not running_tasks:
+        return False
+
+    # Preserve compatibility for local/test callers without a lease adapter.
+    if lease_storage is None:
+        return True
+
+    inspect = getattr(lease_storage, "lease_inspect", None)
+    if not callable(inspect):
+        return False
+
+    for task in running_tasks:
+        try:
+            result = inspect(task.get("task_id"))
+        except Exception:
+            continue
+        if (
+            isinstance(result, dict)
+            and result.get("success") is True
+            and result.get("active") is False
+        ):
+            return True
+    return False
 
 
 def _dispatch_successor(run=subprocess.run, sleep=time.sleep, max_attempts=3):
@@ -150,7 +182,7 @@ def run_session():
         print(f"runner_task_status_before={_task_status_counts(runtime.task_manager)}")
 
         while True:
-            pending_before = _pending_work(runtime.task_manager)
+            pending_before = _pending_work(runtime.task_manager, runtime.lease_storage)
             if pending_before and registration["worker_count"] == 0:
                 raise RuntimeError(
                     "Persistent tasks exist but no approved worker is registered."
