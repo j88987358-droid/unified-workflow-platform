@@ -222,20 +222,36 @@ def run_watchdog(storage=None, lease_manager_factory=None, dispatch=None):
     }
 
 
-if __name__ == "__main__":
-    try:
-        mode = os.environ.get("UWP_RECOVERY_MODE", "dry_run").strip().lower()
-        if mode != "dry_run":
-            raise RuntimeError(
-                "This workflow entry point is read-only. "
-                "Production recovery requires a separately approved procedure."
-            )
+def main():
+    """Run read-only inspection by default; require an explicit opt-in to recover."""
+    mode = os.environ.get("UWP_RECOVERY_MODE", "dry_run").strip().lower()
+    if mode == "dry_run":
         result = run_watchdog_dry_run()
         print(
             "recovery_watchdog_completed "
             f"mode={result['mode']} "
             f"stale_recovery_candidates={result['stale_recovery_candidates']}"
         )
+        return result
+    if mode != "recover":
+        raise ValueError("UWP_RECOVERY_MODE must be dry_run or recover")
+    if os.environ.get("UWP_RECOVERY_APPROVED", "").strip().lower() != "true":
+        raise RuntimeError(
+            "Mutating recovery is disabled: set UWP_RECOVERY_APPROVED=true "
+            "through an explicitly approved workflow invocation."
+        )
+    result = run_watchdog()
+    print(
+        "recovery_watchdog_completed "
+        f"mode=recover recovered_count={result.get('recovered_count', 0)} "
+        f"successor_requested={str(result.get('successor_requested', False)).lower()}"
+    )
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        main()
     except Exception as exc:
         print(f"recovery_watchdog_failed: {type(exc).__name__}", file=sys.stderr)
         raise
