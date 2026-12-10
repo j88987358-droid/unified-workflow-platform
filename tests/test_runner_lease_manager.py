@@ -296,3 +296,47 @@ def test_runner_lease_rejects_non_boolean_acquired_flag(acquired):
     assert manager._started is False
     assert manager._thread is None
     assert manager.fencing_token is None
+
+
+def test_runner_lease_check_rejects_non_boolean_valid_response():
+    class MalformedCheckStorage(InMemoryStorage):
+        def runner_lease_check(self, owner, fencing_token):
+            return {"success": True, "valid": "false"}
+
+    storage = MalformedCheckStorage()
+    manager = RunnerLeaseManager(storage, owner="strict-check-runner")
+    manager.acquire()
+    try:
+        with pytest.raises(RuntimeError, match="no longer valid"):
+            manager.check()
+    finally:
+        manager.release()
+
+
+def test_runner_lease_heartbeat_rejects_non_boolean_valid_response():
+    class MalformedHeartbeatStorage(InMemoryStorage):
+        def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+            return {"success": True, "valid": "false"}
+
+    class StopAfterHeartbeat:
+        def __init__(self):
+            self.wait_calls = 0
+            self.stopped = False
+
+        def wait(self, interval):
+            self.wait_calls += 1
+            return self.stopped or self.wait_calls > 1
+
+        def set(self):
+            self.stopped = True
+
+    manager = RunnerLeaseManager(
+        MalformedHeartbeatStorage(), owner="strict-heartbeat-runner"
+    )
+    manager.fencing_token = 1
+    manager._stop = StopAfterHeartbeat()
+    manager._heartbeat_loop()
+
+    assert isinstance(manager._error, RuntimeError)
+    assert "RUNNER_LEASE_HEARTBEAT_REJECTED" in str(manager._error)
+    assert manager._stop.stopped is True

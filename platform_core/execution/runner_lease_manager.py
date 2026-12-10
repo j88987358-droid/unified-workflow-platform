@@ -69,7 +69,7 @@ class RunnerLeaseManager:
                 result = self.storage.runner_lease_heartbeat(
                     self.owner, self.fencing_token, self.lease_seconds
                 )
-                if not result.get("valid"):
+                if result.get("valid") is not True:
                     raise RuntimeError(result.get("error", "RUNNER_LEASE_HEARTBEAT_REJECTED"))
             except Exception as exc:
                 self._error = exc
@@ -88,7 +88,7 @@ class RunnerLeaseManager:
         if self._error is not None:
             raise RuntimeError("Global runner lease heartbeat failed") from self._error
         result = self.storage.runner_lease_check(self.owner, self.fencing_token)
-        if not result.get("valid"):
+        if result.get("valid") is not True:
             raise RuntimeError("Global runner lease is no longer valid")
         return True
 
