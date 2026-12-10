@@ -91,7 +91,9 @@ class RunnerLeaseManager:
         return True
 
     def release(self):
-        if not self._started:
+        # Keep a failed release retryable: _started tracks the heartbeat thread,
+        # while fencing_token remains set until the backend confirms release.
+        if not self._started and self.fencing_token is None:
             return {"success": True, "released": False}
         self._stop.set()
         if self._thread is not None:
