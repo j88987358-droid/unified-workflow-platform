@@ -100,7 +100,7 @@ test('versioned reads and compare-and-set reject stale revisions', () => {
 
 test('fenced compare-and-set rejects stale owner and accepts current global fence', () => {
   const acquired = call('runner_lease_acquire', { owner: 'fenced-runner-a', lease_seconds: 180 });
-  assert.equal(acquired.acquired, true);
+  assert.equal(acquired.acquired, true, `runner_lease_acquire response: ${JSON.stringify(acquired)}`);
   const key = 'fenced-task-state';
   const stale = call('fenced_compare_and_set', {
     key, owner: 'fenced-runner-b', fencing_token: acquired.fencing_token,
@@ -112,7 +112,7 @@ test('fenced compare-and-set rejects stale owner and accepts current global fenc
     key, owner: 'fenced-runner-a', fencing_token: acquired.fencing_token,
     expected_revision: 0, new_value: { status: 'GOOD' }
   });
-  assert.equal(accepted.updated, true);
+  assert.equal(accepted.updated, true, `fenced_compare_and_set response: ${JSON.stringify(accepted)}`);
   const staleToken = call('fenced_compare_and_set', {
     key, owner: 'fenced-runner-a', fencing_token: acquired.fencing_token + 1,
     expected_revision: 1, new_value: { status: 'BAD-AGAIN' }
@@ -134,7 +134,7 @@ test('global fencing APIs reject boolean and coerced fencing tokens', () => {
   const acquired = call('runner_lease_acquire', {
     owner: 'strict-token-runner', lease_seconds: 180
   });
-  assert.equal(acquired.acquired, true);
+  assert.equal(acquired.acquired, true, `runner_lease_acquire response: ${JSON.stringify(acquired)}`);
 
   for (const invalidToken of [true, false, '1', 1.5, null]) {
     const rejectedCheck = call('runner_lease_check', {
