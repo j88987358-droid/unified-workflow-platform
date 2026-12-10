@@ -167,7 +167,7 @@ class AppsScriptStorage:
         """
         if not callable(updater):
             raise TypeError("updater must be callable")
-        if not owner or not isinstance(fencing_token, int) or fencing_token < 1:
+        if not owner or type(fencing_token) is not int or fencing_token < 1:
             raise ValueError("valid owner and fencing_token are required")
         if not isinstance(max_retries, int) or max_retries < 1:
             raise ValueError("max_retries must be a positive integer")
