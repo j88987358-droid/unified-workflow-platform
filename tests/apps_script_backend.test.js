@@ -8,6 +8,7 @@ class Range {
   getValues() { return Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.cols }, (_, c) => this.sheet.data[this.row - 1 + r]?.[this.col - 1 + c] ?? '')); }
   getValue() { return this.getValues()[0][0]; }
   setValues(values) { values.forEach((line, r) => line.forEach((v, c) => { const rr = this.row - 1 + r, cc = this.col - 1 + c; while (this.sheet.data.length <= rr) this.sheet.data.push([]); this.sheet.data[rr][cc] = v; })); return this; }
+  setValue(value) { return this.setValues([[value]]); }
   createTextFinder(value) { return { matchEntireCell: () => ({ findNext: () => { for (let r = 1; r < this.sheet.data.length; r++) if (String(this.sheet.data[r]?.[this.col - 1] ?? '') === String(value)) return { getRow: () => r + 1 }; return null; } }) }; }
 }
 class Sheet {
