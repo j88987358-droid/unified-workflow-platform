@@ -377,3 +377,43 @@ def test_runner_lease_release_requires_explicit_confirmation_and_is_retryable(re
     assert manager.release()["released"] is True
     assert storage.release_attempts == 2
     assert manager.fencing_token is None
+
+
+
+def test_runner_lease_start_failure_keeps_fence_when_cleanup_is_unconfirmed(monkeypatch):
+    class StartFailureThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("heartbeat thread failed to start")
+
+    class UnconfirmedFirstReleaseStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.release_attempts = 0
+
+        def runner_lease_release(self, owner, fencing_token):
+            self.release_attempts += 1
+            if self.release_attempts == 1:
+                return {"success": True, "released": False}
+            return super().runner_lease_release(owner, fencing_token)
+
+    monkeypatch.setattr(
+        "platform_core.execution.runner_lease_manager.threading.Thread",
+        StartFailureThread,
+    )
+    storage = UnconfirmedFirstReleaseStorage()
+    manager = RunnerLeaseManager(storage, owner="thread-start-failure-runner")
+
+    with pytest.raises(RuntimeError, match="release after heartbeat startup failure"):
+        manager.acquire()
+
+    token = manager.fencing_token
+    assert type(token) is int and token > 0
+    assert manager._started is False
+    assert manager._thread is None
+
+    assert manager.release()["released"] is True
+    assert storage.release_attempts == 2
+    assert manager.fencing_token is None

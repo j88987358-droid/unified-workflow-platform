@@ -57,7 +57,14 @@ class RunnerLeaseManager:
             self._thread.start()
         except Exception:
             self._thread = None
-            self.storage.runner_lease_release(self.owner, self.fencing_token)
+            release_result = self.storage.runner_lease_release(
+                self.owner, self.fencing_token
+            )
+            if release_result.get("released") is not True:
+                raise RuntimeError(
+                    "Global runner lease release after heartbeat startup failure "
+                    "was not confirmed"
+                )
             self.fencing_token = None
             raise
         self._started = True
