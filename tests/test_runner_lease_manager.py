@@ -238,3 +238,61 @@ def test_invalid_acquired_fence_is_not_released_with_untrusted_token():
     assert storage.runner_lease_check("malformed-token-runner", storage.actual_token)["valid"] is True
     assert manager._started is False
     assert manager._thread is None
+
+def test_runner_lease_rejects_acquired_response_for_different_owner():
+    class WrongOwnerStorage(InMemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.release_calls = 0
+            self.heartbeat_calls = 0
+
+        def runner_lease_acquire(self, owner, lease_seconds):
+            return {
+                "success": True,
+                "acquired": True,
+                "owner": "someone-else",
+                "fencing_token": 11,
+            }
+
+        def runner_lease_release(self, owner, fencing_token):
+            self.release_calls += 1
+            return super().runner_lease_release(owner, fencing_token)
+
+        def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+            self.heartbeat_calls += 1
+            return super().runner_lease_heartbeat(owner, fencing_token, lease_seconds)
+
+    storage = WrongOwnerStorage()
+    manager = RunnerLeaseManager(storage, owner="expected-runner")
+
+    with pytest.raises(RuntimeError, match="unexpected owner"):
+        manager.acquire()
+
+    assert manager._started is False
+    assert manager._thread is None
+    assert manager.fencing_token is None
+    assert storage.release_calls == 0
+    assert storage.heartbeat_calls == 0
+
+
+@pytest.mark.parametrize("acquired", [1, "true", None])
+def test_runner_lease_rejects_non_boolean_acquired_flag(acquired):
+    class MalformedAcquireFlagStorage(InMemoryStorage):
+        def runner_lease_acquire(self, owner, lease_seconds):
+            return {
+                "success": True,
+                "acquired": acquired,
+                "owner": owner,
+                "fencing_token": 12,
+            }
+
+    manager = RunnerLeaseManager(
+        MalformedAcquireFlagStorage(), owner="strict-acquired-runner"
+    )
+
+    with pytest.raises(RuntimeError, match="Another runner"):
+        manager.acquire()
+
+    assert manager._started is False
+    assert manager._thread is None
+    assert manager.fencing_token is None
