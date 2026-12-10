@@ -150,6 +150,13 @@ class ArchitectureRuntime:
     def initialize(self):
         if self.initialized:
             return self.components
+        if (
+            self.runner_lease_manager is not None
+            and self.runner_lease_manager.fencing_token is not None
+        ):
+            raise RuntimeError(
+                "Global runner lease cleanup is pending; confirm release before reinitializing"
+            )
         required_lease_methods = (
             "lease_start", "lease_heartbeat", "lease_check", "lease_release",
             "lease_inspect",

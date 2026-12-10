@@ -459,6 +459,21 @@ def test_recovery_does_not_touch_stale_task_while_lease_is_active():
 
 
 
+def test_runtime_initialize_refuses_to_replace_manager_with_pending_fence():
+    runtime = ArchitectureRuntime()
+
+    class PendingReleaseManager:
+        fencing_token = 9
+
+    manager = PendingReleaseManager()
+    runtime.runner_lease_manager = manager
+
+    with pytest.raises(RuntimeError, match="cleanup is pending"):
+        runtime.initialize()
+
+    assert runtime.runner_lease_manager is manager
+
+
 def test_runtime_retains_runner_lease_manager_when_shutdown_release_is_unconfirmed():
     runtime = ArchitectureRuntime()
 
