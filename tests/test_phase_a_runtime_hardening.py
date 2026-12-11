@@ -158,7 +158,7 @@ def test_execution_engine_acquires_lease_before_running_transition():
             return None
 
         def release(self):
-            return {"released": True}
+            return {"success": True, "released": True}
 
     engine.lease_manager_factory = InspectingLease
     result = engine.execute_task(task["task_id"])
