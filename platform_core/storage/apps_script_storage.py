@@ -60,6 +60,7 @@ class AppsScriptStorage:
         self.token = token
         self.timeout = timeout
         self.session = session or requests.Session()
+        self._monitoring_fencing_context = None
 
     def _request(self, action, key=None, value=None, **extra):
         payload = {
@@ -257,6 +258,17 @@ class AppsScriptStorage:
             "runner_lease_release", owner=owner, fencing_token=fencing_token,
         )
 
+    def set_monitoring_fencing_context(self, owner, fencing_token):
+        if not owner or type(fencing_token) is not int or fencing_token < 1:
+            raise ValueError("valid owner and fencing_token are required")
+        self._monitoring_fencing_context = (str(owner), fencing_token)
+
+    def _monitoring_fence_payload(self):
+        if self._monitoring_fencing_context is None:
+            raise RuntimeError("Monitoring writes require an active runner fencing context")
+        owner, fencing_token = self._monitoring_fencing_context
+        return {"owner": owner, "fencing_token": fencing_token}
+
     # Durable monitoring records. The Apps Script backend performs each
     # upsert under ScriptLock and keys records by normalized source + source_id.
     def monitor_upsert(self, record):
@@ -277,7 +289,7 @@ class AppsScriptStorage:
             f"source={source} url_markdown={url_is_markdown} "
             f"raw_payload_url_markdown={raw_url_is_markdown}"
         )
-        return self._request("monitor_upsert", record=record)
+        return self._request("monitor_upsert", record=record, **self._monitoring_fence_payload())
 
     def monitor_analysis_upsert(self, record):
-        return self._request("monitor_analysis_upsert", record=record)
+        return self._request("monitor_analysis_upsert", record=record, **self._monitoring_fence_payload())
