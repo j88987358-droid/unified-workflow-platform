@@ -102,11 +102,14 @@ class FakeSession:
 
 
 def make_storage(session=None):
-    return AppsScriptStorage(
+    storage = AppsScriptStorage(
         url="https://script.google.com/macros/s/test/exec",
         token="test-token",
         session=session or FakeSession()
     )
+    # Monitoring writes now require the same runner fence used in production.
+    storage.set_monitoring_fencing_context("test-runner", 1)
+    return storage
 
 
 def test_constructor_requires_credentials():
