@@ -442,18 +442,20 @@ class ArchitectureRuntime:
                 except Exception as exc:
                     remember_error(exc)
 
-                # Stop ready and failed workers before finalizing the session.
-                # Failed workers may still own resources from partial startup or
-                # execution; a stop failure must leave the session resumable.
-                for worker_id in list(
-                    self.worker_manager.workers.keys()
-                ):
-                    if self.worker_manager.status.get(worker_id) in {"READY", "ERROR"}:
+            # Worker cleanup is deliberately independent of initialized.
+            # If shutdown previously failed, a later shutdown() call must be
+            # able to retry resource cleanup even after the global lease was
+            # released. No shared-state writes happen in this retry path.
+            worker_manager = getattr(self, "worker_manager", None)
+            if worker_manager is not None:
+                for worker_id in list(worker_manager.workers.keys()):
+                    if worker_manager.status.get(worker_id) in {"READY", "ERROR"}:
                         try:
-                            self.worker_manager.stop(worker_id)
+                            worker_manager.stop(worker_id)
                         except Exception as exc:
                             remember_error(exc)
 
+            if self.initialized:
                 # Only finalize after checkpoint persistence and all worker
                 # shutdowns have been confirmed.
                 if (
