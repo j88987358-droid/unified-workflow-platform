@@ -163,6 +163,33 @@ test('global fencing APIs reject boolean and coerced fencing tokens', () => {
   }).released, true);
 });
 
+test('monitoring upserts require the current global runner fence', () => {
+  const acquired = call('runner_lease_acquire', { owner: 'monitor-runner-a', lease_seconds: 180 });
+  assert.equal(acquired.acquired, true);
+  const record = { source: 'reddit', source_id: 'monitor-1', title: 'Safe write' };
+  const missingFence = call('monitor_upsert', { record });
+  assert.equal(missingFence.success, false);
+  assert.equal(missingFence.error, 'owner is required');
+  const staleFence = call('monitor_upsert', {
+    record, owner: 'monitor-runner-b', fencing_token: acquired.fencing_token
+  });
+  assert.equal(staleFence.success, false);
+  assert.equal(staleFence.error, 'STALE_RUNNER_FENCE');
+  const wrongToken = call('monitor_analysis_upsert', {
+    record, owner: 'monitor-runner-a', fencing_token: acquired.fencing_token + 1
+  });
+  assert.equal(wrongToken.success, false);
+  assert.equal(wrongToken.error, 'STALE_RUNNER_FENCE');
+  const accepted = call('monitor_upsert', {
+    record, owner: 'monitor-runner-a', fencing_token: acquired.fencing_token
+  });
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.inserted, true);
+  assert.equal(call('runner_lease_release', {
+    owner: 'monitor-runner-a', fencing_token: acquired.fencing_token
+  }).released, true);
+});
+
 test('compare-and-set write requires valid API token', () => {
   const denied = call('compare_and_set', { key: 'secure', expected_revision: 0, new_value: { x: 1 } }, 'bad-token');
   assert.equal(denied.success, false);
