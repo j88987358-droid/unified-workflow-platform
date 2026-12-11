@@ -28,6 +28,7 @@ def make_storage():
         "test-token",
         session=session,
     )
+    storage.set_monitoring_fencing_context("runner-a", 7)
     return storage, session
 
 
@@ -57,5 +58,17 @@ def test_monitoring_records_are_sent_as_structured_payloads():
 
     assert session.calls[0]["json"]["action"] == "monitor_upsert"
     assert session.calls[0]["json"]["record"] == item
+    assert session.calls[0]["json"]["owner"] == "runner-a"
+    assert session.calls[0]["json"]["fencing_token"] == 7
     assert session.calls[1]["json"]["action"] == "monitor_analysis_upsert"
     assert session.calls[1]["json"]["record"] == analysis
+    assert session.calls[1]["json"]["owner"] == "runner-a"
+    assert session.calls[1]["json"]["fencing_token"] == 7
+
+
+def test_monitoring_write_requires_fencing_context():
+    storage, _ = make_storage()
+    storage._monitoring_fencing_context = None
+    import pytest
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        storage.monitor_upsert({"source": "reddit", "source_id": "x"})
