@@ -403,3 +403,44 @@ def test_heartbeat_failure_during_finalization_never_marks_task_success(setup):
     assert saved["status"] == "RUNNING"
     assert lease.stop_calls >= 1
     assert lease.release_calls == 0
+
+@pytest.mark.parametrize("release_result", [
+    {"success": True, "released": False},
+    {"success": True, "released": "true"},
+    {"success": True},
+    None,
+])
+def test_unconfirmed_task_lease_release_is_not_silently_ignored(setup, release_result):
+    manager, lifecycle, retry, workers, _ = setup
+
+    class UnconfirmedReleaseLease:
+        def start(self, task_id):
+            return {"success": True}
+
+        def check(self):
+            return True
+
+        def stop(self):
+            return None
+
+        def release(self):
+            return release_result
+
+    engine = ExecutionEngine(
+        manager,
+        lifecycle,
+        retry,
+        workers,
+        lease_manager_factory=UnconfirmedReleaseLease,
+    )
+    task = manager.create_task(
+        "demo.worker",
+        payload={"worker_id": "demo.worker"},
+    )
+
+    with pytest.raises(RuntimeError, match="release was not explicitly confirmed"):
+        engine.execute_task(task["task_id"])
+
+    # Work may have completed, but the caller must not mistake an
+    # unconfirmed lease cleanup for a clean runner lifecycle.
+    assert manager.get_task(task["task_id"])["status"] == "SUCCESS"
