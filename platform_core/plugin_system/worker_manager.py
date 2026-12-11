@@ -13,6 +13,11 @@ class WorkerManager:
     def start(self, worker_id, context=None):
         worker = self.workers[worker_id]
 
+        if self.status.get(worker_id) == "ERROR":
+            raise RuntimeError(
+                "Worker is in ERROR state; stop it successfully before restarting"
+            )
+
         try:
             worker.initialize(context or {})
         except Exception:
