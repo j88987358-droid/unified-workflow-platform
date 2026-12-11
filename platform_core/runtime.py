@@ -197,6 +197,13 @@ class ArchitectureRuntime:
                     "Production task storage lacks server-enforced runner fencing"
                 )
             fencing_context = self.runner_lease_manager.fencing_context()
+            set_monitoring_fence = getattr(self.task_storage, "set_monitoring_fencing_context", None)
+            if callable(set_monitoring_fence):
+                set_monitoring_fence(*fencing_context)
+            elif production_mode:
+                raise RuntimeError(
+                    "Production storage lacks fenced monitoring write support"
+                )
             self.session_manager = RunnerSessionManager(
                 storage=self.task_storage,
                 fencing_context=(fencing_context if callable(getattr(self.task_storage, "fenced_atomic_update", None)) else None),
