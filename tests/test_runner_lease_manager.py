@@ -351,6 +351,7 @@ def test_runner_lease_heartbeat_rejects_non_boolean_valid_response():
     {"success": True, "released": False},
     {"success": True, "released": "true"},
     {"success": True},
+    {"released": True},
 ])
 def test_runner_lease_release_requires_explicit_confirmation_and_is_retryable(release_response):
     class UnconfirmedReleaseStorage(InMemoryStorage):
@@ -396,7 +397,7 @@ def test_runner_lease_start_failure_keeps_fence_when_cleanup_is_unconfirmed(monk
         def runner_lease_release(self, owner, fencing_token):
             self.release_attempts += 1
             if self.release_attempts == 1:
-                return {"success": True, "released": False}
+                return {"released": True}
             return super().runner_lease_release(owner, fencing_token)
 
     monkeypatch.setattr(
