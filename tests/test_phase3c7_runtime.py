@@ -138,3 +138,43 @@ def test_runtime_cleans_up_worker_when_initialization_fails():
 
     assert worker.cleaned_up is True
     assert runtime.worker_manager.status["partial_worker"] == "STOPPED"
+
+
+class ExecutionFailingWorker(BaseWorker):
+
+    name = "execution-failing-worker"
+
+    def __init__(self):
+        self.cleaned_up = False
+
+    def initialize(self, context):
+        self.resource_open = True
+
+    def execute(self, task):
+        raise RuntimeError("worker execution failed")
+
+    def health_check(self):
+        return True
+
+    def shutdown(self):
+        self.cleaned_up = True
+
+
+def test_runtime_cleans_up_worker_when_execution_fails():
+    runtime = ArchitectureRuntime(storage=InMemoryStorage())
+    worker = ExecutionFailingWorker()
+    runtime.initialize()
+
+    try:
+        runtime.register_worker("execution_failure_worker", worker)
+        task = runtime.submit_task("execution_failure_worker", payload={"x": 1})
+
+        result = runtime.execute_task(task["task_id"])
+
+        assert result["status"] in {"FAILED", "RETRY", "DEAD_LETTER"}
+        assert runtime.worker_manager.status["execution_failure_worker"] == "ERROR"
+    finally:
+        runtime.shutdown()
+
+    assert worker.cleaned_up is True
+    assert runtime.worker_manager.status["execution_failure_worker"] == "STOPPED"
