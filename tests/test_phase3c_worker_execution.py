@@ -444,3 +444,40 @@ def test_unconfirmed_task_lease_release_is_not_silently_ignored(setup, release_r
     # Work may have completed, but the caller must not mistake an
     # unconfirmed lease cleanup for a clean runner lifecycle.
     assert manager.get_task(task["task_id"])["status"] == "SUCCESS"
+
+
+def test_task_lease_release_network_error_is_propagated(setup):
+    manager, lifecycle, retry, workers, _ = setup
+
+    class NetworkErrorReleaseLease:
+        def start(self, task_id):
+            return {"success": True}
+
+        def check(self):
+            return True
+
+        def stop(self):
+            return None
+
+        def release(self):
+            raise OSError("storage endpoint unavailable")
+
+    engine = ExecutionEngine(
+        manager,
+        lifecycle,
+        retry,
+        workers,
+        lease_manager_factory=NetworkErrorReleaseLease,
+    )
+    task = manager.create_task(
+        "demo.worker",
+        payload={"worker_id": "demo.worker"},
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Execution lease release failed; lease may remain until expiry",
+    ):
+        engine.execute_task(task["task_id"])
+
+    assert manager.get_task(task["task_id"])["status"] == "SUCCESS"
