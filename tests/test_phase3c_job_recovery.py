@@ -324,3 +324,43 @@ def test_recovery_events_are_persisted_in_storage(setup):
     )
 
     assert len(events) == 2
+
+
+
+def test_stale_running_task_recovers_after_runtime_objects_are_recreated():
+    storage = InMemoryStorage()
+    clock = FakeClock()
+    first_manager = PersistentTaskManager(storage)
+    first_lifecycle = TaskLifecycleManager(first_manager)
+    task_id = make_running_task(first_manager, first_lifecycle)
+    make_stale(first_manager, task_id, clock, seconds=600)
+
+    # Simulate a process restart: rebuild all in-memory service objects while
+    # keeping only the durable storage backend.
+    restarted_manager = PersistentTaskManager(storage)
+    restarted_lifecycle = TaskLifecycleManager(restarted_manager)
+    restarted_retry = RetryController(
+        restarted_manager,
+        max_retries=3,
+        base_delay_seconds=60,
+        max_delay_seconds=3600,
+        clock=clock,
+    )
+    restarted_recovery = RecoveryController(
+        restarted_manager,
+        restarted_lifecycle,
+        restarted_retry,
+        stale_after_seconds=300,
+        clock=clock,
+    )
+
+    result = restarted_recovery.recover_task(task_id)
+
+    assert result["status"] == "RETRY"
+    assert result["retry_count"] == 1
+    assert restarted_manager.get_task(task_id)["status"] == "RETRY"
+    history = restarted_recovery.get_recovery_history(task_id)
+    assert [event["event_type"] for event in history] == [
+        "RECOVERY_STARTED",
+        "RECOVERY_COMPLETED",
+    ]
