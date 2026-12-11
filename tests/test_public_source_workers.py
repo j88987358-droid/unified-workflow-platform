@@ -356,3 +356,59 @@ def test_hackernews_worker_configures_retry_for_transient_api_failures():
     assert retry.respect_retry_after_header is True
     assert retry.allowed_methods == frozenset({"GET"})
     worker.shutdown()
+
+
+
+def test_reddit_worker_closes_praw_session_on_shutdown(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/reddit_collector/worker.py",
+        "test_reddit_worker_closes_session",
+    )
+
+    class FakePost:
+        id = "close-test"
+        title = "Test"
+        selftext = ""
+        author = None
+        permalink = "/r/test/comments/close-test/"
+        created_utc = 1700000000
+        num_comments = 0
+        score = 1
+        is_self = True
+        link_flair_text = None
+
+    class FakeSubreddit:
+        def new(self, limit):
+            return [FakePost()]
+
+    class FakeReddit:
+        def __init__(self, **kwargs):
+            self.closed = False
+
+        def subreddit(self, name):
+            return FakeSubreddit()
+
+        def close(self):
+            self.closed = True
+
+    client = {}
+
+    def create_client(**kwargs):
+        client["instance"] = FakeReddit(**kwargs)
+        return client["instance"]
+
+    monkeypatch.setenv("REDDIT_CLIENT_ID", "test-id")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", "test-secret")
+    monkeypatch.setenv("UWP_REDDIT_SUBREDDITS", "testsub")
+    monkeypatch.setitem(
+        sys.modules,
+        "praw",
+        types.SimpleNamespace(Reddit=create_client),
+    )
+
+    worker = module.RedditCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.shutdown()
+
+    assert client["instance"].closed is True
+    assert worker.reddit is None
