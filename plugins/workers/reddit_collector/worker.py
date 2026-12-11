@@ -68,4 +68,10 @@ class RedditCollectorWorker(BaseWorker):
         return self.repository is not None and self.reddit is not None
 
     def shutdown(self):
+        # PRAW owns an HTTP session; close it before dropping the client so
+        # repeated runner sessions do not leave connection resources behind.
+        if self.reddit is not None:
+            close = getattr(self.reddit, "close", None)
+            if callable(close):
+                close()
         self.reddit = None
