@@ -442,13 +442,13 @@ class ArchitectureRuntime:
                 except Exception as exc:
                     remember_error(exc)
 
-                # Stop every ready worker before finalizing the session.
-                # A worker-stop failure must leave the session resumable rather
-                # than recording a clean completion/handoff.
+                # Stop ready and failed workers before finalizing the session.
+                # Failed workers may still own resources from partial startup or
+                # execution; a stop failure must leave the session resumable.
                 for worker_id in list(
                     self.worker_manager.workers.keys()
                 ):
-                    if self.worker_manager.status.get(worker_id) == "READY":
+                    if self.worker_manager.status.get(worker_id) in {"READY", "ERROR"}:
                         try:
                             self.worker_manager.stop(worker_id)
                         except Exception as exc:
