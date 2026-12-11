@@ -203,3 +203,56 @@ def test_worker_manager_does_not_restart_error_worker_before_cleanup():
     manager.stop("partial_worker")
     assert worker.cleaned_up is True
     assert manager.status["partial_worker"] == "STOPPED"
+
+
+
+class RetryableShutdownWorker(BaseWorker):
+
+    name = "retryable-shutdown-worker"
+
+    def __init__(self):
+        self.shutdown_attempts = 0
+        self.cleaned_up = False
+
+    def initialize(self, context):
+        pass
+
+    def execute(self, task):
+        return {"success": True}
+
+    def health_check(self):
+        return True
+
+    def shutdown(self):
+        self.shutdown_attempts += 1
+        if self.shutdown_attempts == 1:
+            raise RuntimeError("temporary worker shutdown failure")
+        self.cleaned_up = True
+
+
+def test_runtime_retries_worker_cleanup_after_first_shutdown_failure():
+    runtime = ArchitectureRuntime(storage=InMemoryStorage())
+    worker = RetryableShutdownWorker()
+    runtime.initialize()
+    runtime.register_worker("retryable_shutdown_worker", worker)
+
+    try:
+        runtime.shutdown()
+        assert False, "first shutdown should report worker cleanup failure"
+    except RuntimeError as error:
+        assert "temporary worker shutdown failure" in str(error)
+
+    assert runtime.initialized is False
+    assert runtime.runner_lease_manager is None
+    assert runtime.worker_manager.status["retryable_shutdown_worker"] == "READY"
+    assert worker.cleaned_up is False
+    assert runtime.runner_session is not None
+
+    # A second call must retry local worker cleanup without requiring the
+    # already-released global lease or attempting to finalize shared session state.
+    runtime.shutdown()
+
+    assert worker.shutdown_attempts == 2
+    assert worker.cleaned_up is True
+    assert runtime.worker_manager.status["retryable_shutdown_worker"] == "STOPPED"
+    assert runtime.runner_session is not None
