@@ -326,3 +326,30 @@ def test_pending_work_always_recognizes_pending_or_retry_tasks():
     assert runner_session._pending_work(
         LeaseAwareTaskManager(), LeaseStorage()
     ) is True
+
+
+
+def test_run_session_does_not_dispatch_successor_when_shutdown_fails(monkeypatch):
+    events = []
+    runtime = FakeRuntime(pending=True, events=events)
+
+    def fail_shutdown():
+        events.append("shutdown")
+        raise RuntimeError("worker cleanup incomplete")
+
+    runtime.shutdown = fail_shutdown
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime, "from_environment", lambda: runtime
+    )
+    monkeypatch.setattr(runner_session, "AutomaticRegistrar", FakeRegistrar)
+    monkeypatch.setattr(runner_session, "_ensure_collector_tasks", lambda *args: [])
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        lambda: pytest.fail("must not dispatch after incomplete shutdown"),
+    )
+
+    with pytest.raises(RuntimeError, match="worker cleanup incomplete"):
+        runner_session.run_session()
+
+    assert events == ["initialize", "lease_check", "run_once", "shutdown"]
