@@ -309,6 +309,7 @@ function monitorAnalysisUpsert_(ss, body) {
 }
 
 function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
+  requireCurrentRunnerFence_(ss, body);
   var record = body.record;
   if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('record must be an object');
   requireString_(record[sourceField], sourceField);
@@ -322,6 +323,24 @@ function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   sheet.getRange(row, 1, 1, 5).setValues([[key, source, sourceId, JSON.stringify(record), new Date().toISOString()]]);
   return { success: true, inserted: inserted, record_key: key, sheet: sheetName };
+}
+
+function requireCurrentRunnerFence_(ss, body) {
+  requireString_(body.owner, 'owner');
+  var token = body.fencing_token;
+  if (typeof token !== 'number' || !isFinite(token) || token < 1 || Math.floor(token) !== token) {
+    throw new Error('fencing_token must be a positive integer');
+  }
+  // The caller holds doPost's project-wide ScriptLock, so lease validation
+  // and the monitoring-sheet write are atomic relative to lease transitions.
+  var leaseSheet = runnerLeaseSheet_(ss);
+  var leaseRow = findRow_(leaseSheet, 1, 'platform');
+  if (!leaseRow) throw new Error('RUNNER_LEASE_NOT_FOUND');
+  var lease = leaseSheet.getRange(leaseRow, 2, 1, 3).getValues()[0];
+  if (String(lease[0]) !== String(body.owner) || Number(lease[2]) !== token) {
+    throw new Error('STALE_RUNNER_FENCE');
+  }
+  if (Number(lease[1]) <= Date.now()) throw new Error('RUNNER_LEASE_EXPIRED');
 }
 
 function leaseParams_(body) {
