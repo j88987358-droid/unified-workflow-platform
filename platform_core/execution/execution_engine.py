@@ -79,16 +79,35 @@ class ExecutionEngine:
 
         try:
             lease_manager.stop()
-        except Exception:
-            return
+        except Exception as exc:
+            # A lost lease must never be released by a possibly stale owner.
+            # The original execution error is already propagating in that
+            # path; otherwise surface cleanup failure to stop the runner from
+            # silently continuing with an uncertain task lease.
+            if lease_lost:
+                return
+            raise RuntimeError(
+                "Execution lease heartbeat thread did not stop safely"
+            ) from exc
 
         if lease_lost:
             return
 
         try:
-            lease_manager.release()
-        except Exception:
-            pass
+            result = lease_manager.release()
+        except Exception as exc:
+            raise RuntimeError(
+                "Execution lease release failed; lease may remain until expiry"
+            ) from exc
+
+        if (
+            not isinstance(result, dict)
+            or result.get("success") is not True
+            or result.get("released") is not True
+        ):
+            raise RuntimeError(
+                "Execution lease release was not explicitly confirmed"
+            )
 
     def _execute_running_task(self, task):
         """Acquire the execution lease before changing task state or running work."""
