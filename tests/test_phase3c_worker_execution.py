@@ -360,3 +360,46 @@ def test_successful_tasks_are_removed_from_pending(setup):
     engine.execute_task(task["task_id"])
 
     assert manager.get_next_pending_task() is None
+
+def test_heartbeat_failure_during_finalization_never_marks_task_success(setup):
+    manager, lifecycle, retry, workers, _ = setup
+
+    class LostHeartbeatLease:
+        def __init__(self):
+            self.stop_calls = 0
+            self.release_calls = 0
+
+        def start(self, task_id):
+            return {"success": True}
+
+        def check(self):
+            raise RuntimeError("Execution lease heartbeat failed")
+
+        def stop(self):
+            self.stop_calls += 1
+            raise RuntimeError("Execution lease heartbeat failed")
+
+        def release(self):
+            self.release_calls += 1
+            return {"success": True, "released": True}
+
+    lease = LostHeartbeatLease()
+    engine = ExecutionEngine(
+        manager,
+        lifecycle,
+        retry,
+        workers,
+        lease_manager_factory=lambda: lease,
+    )
+    task = manager.create_task(
+        "demo.worker",
+        payload={"worker_id": "demo.worker"},
+    )
+
+    with pytest.raises(RuntimeError, match="Execution lease heartbeat failed"):
+        engine.execute_task(task["task_id"])
+
+    saved = manager.get_task(task["task_id"])
+    assert saved["status"] == "RUNNING"
+    assert lease.stop_calls >= 1
+    assert lease.release_calls == 0
