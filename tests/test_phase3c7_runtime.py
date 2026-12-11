@@ -178,3 +178,28 @@ def test_runtime_cleans_up_worker_when_execution_fails():
 
     assert worker.cleaned_up is True
     assert runtime.worker_manager.status["execution_failure_worker"] == "STOPPED"
+
+
+def test_worker_manager_does_not_restart_error_worker_before_cleanup():
+    from platform_core.plugin_system.worker_manager import WorkerManager
+
+    worker = PartiallyInitializedWorker()
+    manager = WorkerManager()
+    manager.register("partial_worker", worker)
+
+    try:
+        manager.start("partial_worker")
+        assert False, "initialization should fail"
+    except RuntimeError as error:
+        assert "worker initialization failed" in str(error)
+
+    try:
+        manager.start("partial_worker")
+        assert False, "ERROR worker must not be restarted before cleanup"
+    except RuntimeError as error:
+        assert "stop it successfully before restarting" in str(error)
+
+    assert worker.cleaned_up is False
+    manager.stop("partial_worker")
+    assert worker.cleaned_up is True
+    assert manager.status["partial_worker"] == "STOPPED"
