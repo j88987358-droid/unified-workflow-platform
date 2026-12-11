@@ -64,7 +64,11 @@ class RunnerLeaseManager:
             release_result = self.storage.runner_lease_release(
                 self.owner, self.fencing_token
             )
-            if release_result.get("released") is not True:
+            if (
+                not isinstance(release_result, dict)
+                or release_result.get("success") is not True
+                or release_result.get("released") is not True
+            ):
                 raise RuntimeError(
                     "Global runner lease release after heartbeat startup failure "
                     "was not confirmed"
@@ -121,7 +125,11 @@ class RunnerLeaseManager:
         self._started = False
         heartbeat_error = self._error
         result = self.storage.runner_lease_release(self.owner, self.fencing_token)
-        if result.get("released") is not True:
+        if (
+            not isinstance(result, dict)
+            or result.get("success") is not True
+            or result.get("released") is not True
+        ):
             raise RuntimeError("Global runner lease release was not confirmed")
         self.fencing_token = None
         if heartbeat_error is not None:
