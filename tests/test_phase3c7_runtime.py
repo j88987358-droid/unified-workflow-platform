@@ -256,3 +256,35 @@ def test_runtime_retries_worker_cleanup_after_first_shutdown_failure():
     assert worker.cleaned_up is True
     assert runtime.worker_manager.status["retryable_shutdown_worker"] == "STOPPED"
     assert runtime.runner_session is not None
+
+
+def test_runtime_executes_persisted_task_checkpoints_session_and_finishes_cleanly():
+    storage = InMemoryStorage()
+    runtime = ArchitectureRuntime(storage=storage)
+    runtime.initialize()
+
+    try:
+        runtime.register_worker("demo_worker", DemoWorker())
+        task = runtime.submit_task(
+            "demo_worker",
+            payload={"message": "lifecycle-e2e"},
+            priority=1,
+        )
+
+        result = runtime.run_once()
+
+        saved = runtime.task_manager.get_task(task["task_id"])
+        assert saved["status"] == "SUCCESS"
+        assert result["handoff_required"] is False
+        assert runtime.session_manager.get_state()["checkpoint"] == {
+            "completed_tasks": 0,
+            "failed_tasks": 0,
+            "last_run_at": runtime.session_manager.get_state()["checkpoint"]["last_run_at"],
+        }
+        assert runtime._require_runner_lease() is None
+    finally:
+        runtime.shutdown()
+
+    session_state = runtime.session_manager.get_state()
+    assert session_state["status"] == "COMPLETED"
+    assert runtime.runner_lease_manager is None
