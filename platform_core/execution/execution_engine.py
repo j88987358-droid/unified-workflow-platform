@@ -134,7 +134,11 @@ class ExecutionEngine:
                 )
 
                 if lease_manager is not None:
-                    lease_manager.check()
+                    # Stop and join the heartbeat before committing SUCCESS.
+                    # A heartbeat failure racing with the final lease check
+                    # must leave the task RUNNING for fenced recovery, not
+                    # incorrectly mark work complete.
+                    lease_manager.stop()
 
                 return self.lifecycle.mark_success(
                     task_id,
