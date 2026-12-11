@@ -225,3 +225,33 @@ def test_watchdog_main_runs_recovery_only_after_explicit_approval(monkeypatch):
     monkeypatch.setattr(watchdog, "run_watchdog_dry_run", lambda: pytest.fail("dry-run path not expected"))
     assert watchdog.main() == expected
     assert calls == ["recover"]
+
+
+
+def test_watchdog_never_dispatches_if_global_lease_release_is_unconfirmed():
+    storage = InMemoryStorage()
+    events = []
+
+    class ReleaseFailureLeaseManager:
+        def acquire(self):
+            events.append("acquire")
+
+        def check(self):
+            events.append("check")
+
+        def release(self):
+            events.append("release")
+            raise RuntimeError("global lease release unconfirmed")
+
+    def dispatch():
+        events.append("dispatch")
+        return "queued"
+
+    with pytest.raises(RuntimeError, match="global lease release unconfirmed"):
+        watchdog.run_watchdog(
+            storage=storage,
+            lease_manager_factory=ReleaseFailureLeaseManager,
+            dispatch=dispatch,
+        )
+
+    assert events == ["acquire", "check", "release"]
