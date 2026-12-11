@@ -97,3 +97,44 @@ def test_runtime_requires_initialization():
         assert False
     except RuntimeError:
         pass
+
+
+class PartiallyInitializedWorker(BaseWorker):
+
+    name = "partially-initialized-worker"
+
+    def __init__(self):
+        self.cleaned_up = False
+
+    def initialize(self, context):
+        self.resource_open = True
+        raise RuntimeError("worker initialization failed")
+
+    def execute(self, task):
+        raise AssertionError("worker must not execute after failed initialization")
+
+    def health_check(self):
+        return False
+
+    def shutdown(self):
+        self.cleaned_up = True
+
+
+def test_runtime_cleans_up_worker_when_initialization_fails():
+    runtime = ArchitectureRuntime(storage=InMemoryStorage())
+    worker = PartiallyInitializedWorker()
+    runtime.initialize()
+
+    try:
+        try:
+            runtime.register_worker("partial_worker", worker)
+            assert False, "worker initialization should fail"
+        except RuntimeError as error:
+            assert "worker initialization failed" in str(error)
+
+        assert runtime.worker_manager.status["partial_worker"] == "ERROR"
+    finally:
+        runtime.shutdown()
+
+    assert worker.cleaned_up is True
+    assert runtime.worker_manager.status["partial_worker"] == "STOPPED"
