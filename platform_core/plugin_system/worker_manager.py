@@ -13,7 +13,14 @@ class WorkerManager:
     def start(self, worker_id, context=None):
         worker = self.workers[worker_id]
 
-        worker.initialize(context or {})
+        try:
+            worker.initialize(context or {})
+        except Exception:
+            # Initialization may have opened resources before failing.
+            # Mark the worker for best-effort shutdown by the runtime.
+            self.status[worker_id] = "ERROR"
+            raise
+
         self.status[worker_id] = "READY"
 
         return self.status[worker_id]
