@@ -1,6 +1,8 @@
 name: Phase A Recovery Watchdog
 
 on:
+  schedule:
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       reason:
@@ -8,9 +10,23 @@ on:
         required: false
         default: manual
         type: string
+      mode:
+        description: Read-only inspection is the default; recover only with explicit approval
+        required: true
+        default: dry_run
+        type: choice
+        options:
+          - dry_run
+          - recover
+      approve_recovery:
+        description: Explicitly approve task recovery and successor dispatch for this run
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  actions: write
 
 # Serialize with the production runner. The watchdog also takes the shared
 # Apps Script lease, so only one platform owner can perform recovery at a time.
@@ -23,10 +39,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout platform feature branch
+      - name: Checkout P1 feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/phase-a-rca-01-hybrid-leases
+          ref: work/p1-global-fencing-enforcement
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -43,11 +59,21 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-persistence.txt
 
-      - name: Read-only recovery dry-run (no task mutations or dispatch)
+      - name: Run read-only production preflight
+        env:
+          GITHUB_ACTIONS: "true"
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+        run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_preflight_validation.py
+
+      - name: Run recovery watchdog (dry-run by default; recovery requires explicit approval)
         env:
           GITHUB_ACTIONS: "true"
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
           GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
           UWP_RECOVERY_STALE_AFTER_SECONDS: "900"
-          UWP_RECOVERY_MODE: dry_run
+          UWP_RECOVERY_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'dry_run' }}
+          UWP_RECOVERY_APPROVED: ${{ github.event_name == 'workflow_dispatch' && inputs.approve_recovery || false }}
+          GH_TOKEN: ${{ github.token }}
+          UWP_RUNNER_REF: work/p1-global-fencing-enforcement
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_recovery_watchdog.py
