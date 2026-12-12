@@ -455,3 +455,59 @@ def test_apps_script_adapter_requires_fence_for_monitoring_mutations():
     )
     with pytest.raises(RuntimeError, match="active runner fencing context"):
         storage.monitor_upsert({"source": "hackernews", "source_id": "123"})
+
+
+def test_apps_script_persistent_queue_survives_runner_handoff_and_resumes_in_successor():
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+
+    session = FakeSession()
+    runner_a = AppsScriptStorage(
+        "https://script.google.com/macros/s/test/exec", "test-token", session=session
+    )
+    runner_b = AppsScriptStorage(
+        "https://script.google.com/macros/s/test/exec", "test-token", session=session
+    )
+
+    lease_a = runner_a.runner_lease_acquire("runner-a", lease_seconds=180)
+    assert lease_a["acquired"] is True
+    manager_a = PersistentTaskManager(
+        runner_a, fencing_context=("runner-a", lease_a["fencing_token"])
+    )
+    task = manager_a.create_task(
+        "business_analysis",
+        payload={"source": "hackernews", "source_id": "50733215"},
+        priority=2,
+        idempotency_key="hackernews:50733215:analysis",
+    )
+    assert task["status"] == "PENDING"
+    assert runner_a.runner_lease_release(
+        "runner-a", lease_a["fencing_token"]
+    )["released"] is True
+
+    # A fresh storage adapter and task manager represent a new GitHub runner.
+    lease_b = runner_b.runner_lease_acquire("runner-b", lease_seconds=180)
+    assert lease_b["acquired"] is True
+    manager_b = PersistentTaskManager(
+        runner_b, fencing_context=("runner-b", lease_b["fencing_token"])
+    )
+
+    restored = manager_b.get_task(task["task_id"])
+    assert restored["task_id"] == task["task_id"]
+    assert restored["payload"] == {
+        "source": "hackernews", "source_id": "50733215"
+    }
+    assert manager_b.get_next_pending_task()["task_id"] == task["task_id"]
+
+    # Idempotent replay after handoff must return the saved task, not duplicate it.
+    replay = manager_b.create_task(
+        "business_analysis",
+        payload={"source": "hackernews", "source_id": "50733215"},
+        priority=2,
+        idempotency_key="hackernews:50733215:analysis",
+    )
+    assert replay["task_id"] == task["task_id"]
+    assert len(manager_b.list_tasks()) == 1
+    assert runner_b.runner_lease_release(
+        "runner-b", lease_b["fencing_token"]
+    )["released"] is True
+
