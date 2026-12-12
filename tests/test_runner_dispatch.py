@@ -438,3 +438,85 @@ def test_real_runtime_handoff_releases_lease_and_successor_restores_checkpoint(m
     assert final_state["generation"] == 2
     assert final_state["checkpoint"]["last_task_id"] == task["task_id"]
     assert final_state["status"] == "HANDOFF_PENDING"
+
+
+
+def test_runtime_network_crash_preserves_pending_task_and_releases_runner_lease(monkeypatch):
+    """A failed run keeps durable work recoverable and never dispatches early."""
+    from platform_core.runtime import ArchitectureRuntime
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+
+    storage = InMemoryStorage()
+    task_manager = PersistentTaskManager(storage)
+    task = task_manager.create_task("demo", payload={"worker_id": "demo"})
+    runtime = ArchitectureRuntime(storage=storage)
+
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime,
+        "from_environment",
+        lambda: runtime,
+    )
+    monkeypatch.setattr(runner_session, "AutomaticRegistrar", FakeRegistrar)
+    monkeypatch.setattr(runner_session, "_ensure_collector_tasks", lambda *args: [])
+    monkeypatch.setattr(
+        ArchitectureRuntime,
+        "run_once",
+        lambda self, max_tasks=100: (_ for _ in ()).throw(
+            OSError("simulated storage/network interruption")
+        ),
+    )
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        lambda: pytest.fail("a failed session must not dispatch its successor"),
+    )
+
+    with pytest.raises(OSError, match="simulated storage/network interruption"):
+        runner_session.run_session()
+
+    persisted_task = PersistentTaskManager(storage).get_task(task["task_id"])
+    session = runtime.session_manager.get_state()
+    global_lease = storage.get("__global_runner_lease__")
+
+    assert persisted_task["status"] == "PENDING"
+    assert session["status"] == "HANDOFF_PENDING"
+    assert session["queue_pending"] is True
+    assert global_lease["owner"] == ""
+    assert global_lease["expires_at"] == 0
+    assert runtime.runner_lease_manager is None
+
+
+def test_active_global_runner_lease_blocks_second_session_after_stale_runner(monkeypatch):
+    """A replacement cannot start while the previous runner's lease is active."""
+    from platform_core.runtime import ArchitectureRuntime
+    from platform_core.storage.memory_storage import InMemoryStorage
+
+    storage = InMemoryStorage()
+    stale_runner = ArchitectureRuntime(storage=storage)
+    stale_runner.initialize()
+    stale_owner = stale_runner.runner_lease_manager.owner
+    stale_token = stale_runner.runner_lease_manager.fencing_token
+
+    replacement = ArchitectureRuntime(storage=storage)
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime,
+        "from_environment",
+        lambda: replacement,
+    )
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        lambda: pytest.fail("must not dispatch while stale runner lease is active"),
+    )
+
+    with pytest.raises(RuntimeError, match="Another runner currently holds"):
+        runner_session.run_session()
+
+    lease_check = storage.runner_lease_check(stale_owner, stale_token)
+    assert lease_check["valid"] is True
+    assert replacement.session_manager is None
+    # Simulate the old process finally completing its cleanup after the
+    # replacement was correctly denied.
+    stale_runner.shutdown()
+    assert storage.runner_lease_check(stale_owner, stale_token)["valid"] is False
