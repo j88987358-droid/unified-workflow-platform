@@ -87,6 +87,55 @@ class FakeSession:
                 "key": key
             })
 
+        if action == "runner_lease_acquire":
+            with self.lock:
+                current = getattr(self, "runner_lease", None)
+                if current and current["expires_at"] > time.time():
+                    return FakeResponse({"success": True, "acquired": False, **current})
+                token = getattr(self, "next_fencing_token", 0) + 1
+                self.next_fencing_token = token
+                self.runner_lease = {
+                    "owner": json.get("owner"),
+                    "fencing_token": token,
+                    "expires_at": time.time() + json.get("lease_seconds", 180),
+                }
+                return FakeResponse({"success": True, "acquired": True, **self.runner_lease})
+
+        if action == "runner_lease_heartbeat":
+            with self.lock:
+                current = getattr(self, "runner_lease", None)
+                if not current or current["owner"] != json.get("owner") or current["fencing_token"] != json.get("fencing_token") or current["expires_at"] <= time.time():
+                    return FakeResponse({"success": True, "valid": False})
+                current["expires_at"] = time.time() + json.get("lease_seconds", 180)
+                return FakeResponse({"success": True, "valid": True, **current})
+
+        if action == "runner_lease_check":
+            with self.lock:
+                current = getattr(self, "runner_lease", None)
+                valid = bool(current and current["owner"] == json.get("owner") and current["fencing_token"] == json.get("fencing_token") and current["expires_at"] > time.time())
+                return FakeResponse({"success": True, "valid": valid})
+
+        if action == "runner_lease_release":
+            with self.lock:
+                current = getattr(self, "runner_lease", None)
+                if not current or current["owner"] != json.get("owner") or current["fencing_token"] != json.get("fencing_token"):
+                    return FakeResponse({"success": True, "released": False})
+                self.runner_lease = None
+                return FakeResponse({"success": True, "released": True})
+
+        if action == "fenced_compare_and_set":
+            with self.lock:
+                current_lease = getattr(self, "runner_lease", None)
+                valid = bool(current_lease and current_lease["owner"] == json.get("owner") and current_lease["fencing_token"] == json.get("fencing_token") and current_lease["expires_at"] > time.time())
+                if not valid:
+                    return FakeResponse({"success": False, "error": "STALE_RUNNER_FENCE"})
+                current_revision = self.revisions.get(key, 0)
+                if json.get("expected_revision") != current_revision:
+                    return FakeResponse({"success": True, "updated": False, "conflict": True, "revision": current_revision})
+                self.data[key] = json.get("new_value")
+                self.revisions[key] = current_revision + 1
+                return FakeResponse({"success": True, "updated": True, "revision": current_revision + 1})
+
         if action == "lease_inspect":
             return FakeResponse({
                 "success": True,
@@ -352,3 +401,56 @@ def test_failed_api_response_includes_action_name():
     ):
         storage.get("diagnostic:key")
 
+
+
+def test_apps_script_adapter_global_lease_fenced_checkpoint_and_successor_resume():
+    session = FakeSession()
+    runner_a = AppsScriptStorage(
+        "https://script.google.com/macros/s/test/exec", "test-token", session=session
+    )
+    runner_b = AppsScriptStorage(
+        "https://script.google.com/macros/s/test/exec", "test-token", session=session
+    )
+
+    acquired = runner_a.runner_lease_acquire("runner-a", lease_seconds=180)
+    assert acquired["acquired"] is True
+    fence = acquired["fencing_token"]
+
+    # A second runtime cannot take the global lease while runner A is active.
+    blocked = runner_b.runner_lease_acquire("runner-b", lease_seconds=180)
+    assert blocked["acquired"] is False
+
+    runner_a.set_monitoring_fencing_context("runner-a", fence)
+    checkpoint = {"session_id": "session-a", "completed": ["task-1"], "pending": ["task-2"]}
+    saved = runner_a.fenced_atomic_update(
+        "runtime:checkpoint", lambda _current: checkpoint, "runner-a", fence
+    )
+    assert saved == checkpoint
+    assert runner_b.get("runtime:checkpoint") == checkpoint
+
+    # The current lease owner can heartbeat and release; only then can a successor acquire.
+    assert runner_a.runner_lease_heartbeat("runner-a", fence, 180)["valid"] is True
+    assert runner_a.runner_lease_release("runner-a", fence)["released"] is True
+
+    successor = runner_b.runner_lease_acquire("runner-b", lease_seconds=180)
+    assert successor["acquired"] is True
+    assert successor["fencing_token"] > fence
+
+    # The previous runner's fence is rejected after successor takeover.
+    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+        runner_a.fenced_atomic_update(
+            "runtime:checkpoint",
+            lambda current: {**current, "unsafe": True},
+            "runner-a",
+            fence,
+        )
+    assert runner_b.get("runtime:checkpoint") == checkpoint
+    assert runner_b.runner_lease_release("runner-b", successor["fencing_token"])["released"] is True
+
+
+def test_apps_script_adapter_requires_fence_for_monitoring_mutations():
+    storage = AppsScriptStorage(
+        "https://script.google.com/macros/s/test/exec", "test-token", session=FakeSession()
+    )
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        storage.monitor_upsert({"source": "hackernews", "source_id": "123"})
