@@ -438,7 +438,7 @@ def test_apps_script_adapter_global_lease_fenced_checkpoint_and_successor_resume
     assert successor["fencing_token"] > fence
 
     # The previous runner's fence is rejected after successor takeover.
-    with pytest.raises(RuntimeError, match="Fenced storage update was rejected"):
+    with pytest.raises(RuntimeError, match="STALE_RUNNER_FENCE"):
         runner_a.fenced_atomic_update(
             "runtime:checkpoint",
             lambda current: {**current, "unsafe": True},
