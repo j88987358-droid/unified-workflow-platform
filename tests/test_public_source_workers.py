@@ -140,7 +140,7 @@ def test_reddit_worker_collects_posts_only(monkeypatch):
     worker.initialize({"storage": InMemoryStorage()})
     result = worker.execute({"payload": {"data": {"limit": 3}}})
 
-    assert result == {"source": "reddit", "saved": 1, "subreddits": 1}
+    assert result == {"source": "reddit", "saved": 1, "subreddits": 1, "credential_clients": 1}
     worker.shutdown()
 
 
@@ -412,3 +412,84 @@ def test_reddit_worker_closes_praw_session_on_shutdown(monkeypatch):
 
     assert client["instance"].closed is True
     assert worker.reddit is None
+
+
+def test_reddit_worker_distributes_twenty_subreddits_across_three_clients(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/reddit_collector/worker.py",
+        "test_reddit_three_clients",
+    )
+    names = [f"sub{i:02d}" for i in range(1, 21)]
+    created = []
+
+    class FakeSubreddit:
+        def __init__(self, client_index, name):
+            self.client_index = client_index
+            self.name = name
+
+        def new(self, limit):
+            assert limit == 2
+            return []
+
+    class FakeReddit:
+        def __init__(self, **kwargs):
+            self.client_index = len(created)
+            self.kwargs = kwargs
+            self.requested = []
+            self.closed = False
+            created.append(self)
+
+        def subreddit(self, name):
+            self.requested.append(name)
+            return FakeSubreddit(self.client_index, name)
+
+        def close(self):
+            self.closed = True
+
+    for index in range(1, 4):
+        monkeypatch.setenv(f"REDDIT_CLIENT_ID_{index}", f"id-{index}")
+        monkeypatch.setenv(f"REDDIT_CLIENT_SECRET_{index}", f"secret-{index}")
+        monkeypatch.setenv(f"REDDIT_USER_AGENT_{index}", f"agent-{index}")
+    monkeypatch.delenv("REDDIT_CLIENT_ID", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("UWP_REDDIT_SUBREDDITS", ",".join(names))
+    monkeypatch.setitem(sys.modules, "praw", types.SimpleNamespace(Reddit=FakeReddit))
+
+    worker = module.RedditCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    result = worker.execute({"payload": {"data": {"limit": 2}}})
+
+    assert result == {
+        "source": "reddit",
+        "saved": 0,
+        "subreddits": 20,
+        "credential_clients": 3,
+    }
+    assert [len(client.requested) for client in created] == [7, 7, 6]
+    assert created[0].requested == names[:7]
+    assert created[1].requested == names[7:14]
+    assert created[2].requested == names[14:]
+    assert [client.kwargs["client_id"] for client in created] == ["id-1", "id-2", "id-3"]
+    worker.shutdown()
+    assert all(client.closed for client in created)
+
+
+def test_reddit_worker_rejects_partial_three_client_configuration(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/reddit_collector/worker.py",
+        "test_reddit_partial_three_clients",
+    )
+    monkeypatch.setenv("REDDIT_CLIENT_ID_1", "id-1")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET_1", "secret-1")
+    monkeypatch.delenv("REDDIT_CLIENT_ID_2", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_SECRET_2", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_ID_3", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_SECRET_3", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_ID", raising=False)
+    monkeypatch.delenv("REDDIT_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("UWP_REDDIT_SUBREDDITS", "testsub")
+
+    worker = module.RedditCollectorWorker()
+    import pytest
+    with pytest.raises(RuntimeError, match="all three numbered Reddit credential sets"):
+        worker.initialize({"storage": InMemoryStorage()})
