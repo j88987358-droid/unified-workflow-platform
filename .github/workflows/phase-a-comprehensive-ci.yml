@@ -21,6 +21,12 @@ on:
       - 'requirements*.txt'
       - '.github/workflows/**'
   workflow_dispatch:
+    inputs:
+      run_staging_mutations:
+        description: "Explicitly approve isolated writes to the staging Apps Script backend"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -134,7 +140,7 @@ jobs:
           echo "Verified ${#required_files[@]} required implementation files."
 
   staging-fencing-validation:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_staging_mutations == true
     needs: implementation-summary
     name: Staging global runner fencing validation
     runs-on: ubuntu-latest
