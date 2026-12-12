@@ -8,8 +8,13 @@ on:
         required: false
         default: manual
         type: string
-  # Intentionally manual-only until a dedicated recovery-only watchdog is
-  # implemented and tested. Do not schedule the production runner itself.
+      collection_run_key:
+        description: Optional unique key for an intentional one-off collector test
+        required: false
+        default: ""
+        type: string
+  # Intentionally manual-only. Successor sessions are dispatched only after
+  # the current bounded session has checkpointed and released the global lease.
 
 permissions:
   contents: read
@@ -25,10 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
-      - name: Checkout platform feature branch
+      - name: Checkout P1 feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/phase-a-rca-01-hybrid-leases
+          ref: work/p1-global-fencing-enforcement
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -58,5 +63,6 @@ jobs:
           UWP_STORAGE_MODE: production
           UWP_RUNNER_MAX_RUNTIME_SECONDS: "19800"
           UWP_RUNNER_HANDOFF_MARGIN_SECONDS: "300"
-          UWP_RUNNER_REF: work/phase-a-rca-01-hybrid-leases
+          UWP_RUNNER_REF: work/p1-global-fencing-enforcement
+          UWP_COLLECTION_RUN_KEY: ${{ inputs.collection_run_key }}
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_runner_session.py
