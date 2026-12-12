@@ -353,3 +353,88 @@ def test_run_session_does_not_dispatch_successor_when_shutdown_fails(monkeypatch
         runner_session.run_session()
 
     assert events == ["initialize", "lease_check", "run_once", "shutdown"]
+
+
+
+def test_real_runtime_handoff_releases_lease_and_successor_restores_checkpoint(monkeypatch):
+    """Exercise the handoff boundary with two runtimes sharing durable storage."""
+    from platform_core.execution.runner_session_manager import RunnerSessionManager
+    from platform_core.runtime import ArchitectureRuntime
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+
+    storage = InMemoryStorage()
+    task = PersistentTaskManager(storage).create_task(
+        task_type="demo",
+        payload={"worker_id": "demo"},
+    )
+    first_runtime = ArchitectureRuntime(storage=storage)
+    successor_runtime = ArchitectureRuntime(storage=storage)
+    runtimes = iter((first_runtime, successor_runtime))
+
+    monkeypatch.setattr(
+        runner_session.ArchitectureRuntime,
+        "from_environment",
+        lambda: next(runtimes),
+    )
+    monkeypatch.setattr(runner_session, "AutomaticRegistrar", FakeRegistrar)
+    monkeypatch.setattr(runner_session, "_ensure_collector_tasks", lambda *args: [])
+
+    def checkpoint_and_handoff(runtime, max_tasks=100):
+        runtime._require_runner_lease()
+        runtime.session_manager.checkpoint(
+            runtime.runner_lease_manager.owner,
+            {"last_task_id": task["task_id"], "cursor": "after-task-42"},
+        )
+        return {
+            "recovery_results": [],
+            "execution_results": {},
+            "handoff_required": True,
+        }
+
+    monkeypatch.setattr(ArchitectureRuntime, "run_once", checkpoint_and_handoff)
+
+    dispatch_observations = {}
+
+    def start_successor_after_dispatch():
+        # run_session must have completed shutdown and released the first
+        # runtime's global lease before a successor can acquire it.
+        persisted = first_runtime.session_manager.get_state()
+        assert persisted["status"] == "HANDOFF_PENDING"
+        assert persisted["queue_pending"] is True
+        assert first_runtime.runner_lease_manager is None
+
+        successor_runtime.initialize()
+        resumed = successor_runtime.session_manager.get_state()
+        dispatch_observations["generation"] = resumed["generation"]
+        dispatch_observations["checkpoint"] = resumed["checkpoint"]
+        dispatch_observations["owner"] = resumed["owner"]
+        successor_runtime.shutdown()
+        return "successor-initialized"
+
+    monkeypatch.setattr(
+        runner_session,
+        "_dispatch_successor",
+        start_successor_after_dispatch,
+    )
+
+    result = runner_session.run_session()
+
+    assert result == {
+        "successor_requested": True,
+        "dispatch_output": "successor-initialized",
+    }
+    assert dispatch_observations == {
+        "generation": 2,
+        "checkpoint": {
+            "last_task_id": task["task_id"],
+            "cursor": "after-task-42",
+        },
+        "owner": successor_runtime.runner_lease_manager.owner
+        if successor_runtime.runner_lease_manager is not None
+        else storage.get("runner_session:state")["owner"],
+    }
+    final_state = RunnerSessionManager(storage).get_state()
+    assert final_state["generation"] == 2
+    assert final_state["checkpoint"]["last_task_id"] == task["task_id"]
+    assert final_state["status"] == "HANDOFF_PENDING"
