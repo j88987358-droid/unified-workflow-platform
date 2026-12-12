@@ -59,6 +59,15 @@ jobs:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           REDDIT_USER_AGENT: ${{ secrets.REDDIT_USER_AGENT }}
+          REDDIT_CLIENT_ID_1: ${{ secrets.REDDIT_CLIENT_ID_1 }}
+          REDDIT_CLIENT_SECRET_1: ${{ secrets.REDDIT_CLIENT_SECRET_1 }}
+          REDDIT_USER_AGENT_1: ${{ secrets.REDDIT_USER_AGENT_1 }}
+          REDDIT_CLIENT_ID_2: ${{ secrets.REDDIT_CLIENT_ID_2 }}
+          REDDIT_CLIENT_SECRET_2: ${{ secrets.REDDIT_CLIENT_SECRET_2 }}
+          REDDIT_USER_AGENT_2: ${{ secrets.REDDIT_USER_AGENT_2 }}
+          REDDIT_CLIENT_ID_3: ${{ secrets.REDDIT_CLIENT_ID_3 }}
+          REDDIT_CLIENT_SECRET_3: ${{ secrets.REDDIT_CLIENT_SECRET_3 }}
+          REDDIT_USER_AGENT_3: ${{ secrets.REDDIT_USER_AGENT_3 }}
           UWP_REDDIT_SUBREDDITS: ${{ vars.UWP_REDDIT_SUBREDDITS }}
           UWP_STORAGE_MODE: production
           UWP_RUNNER_MAX_RUNTIME_SECONDS: "19800"
