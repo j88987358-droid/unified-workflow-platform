@@ -9,6 +9,7 @@ from platform_core.storage.apps_script_storage import AppsScriptStorage
 from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
 from platform_core.task_queue.retry_controller import RetryController
 from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+from platform_core.task_queue.recovery_controller import RecoveryController
 
 
 def log(event, **fields):
@@ -104,6 +105,50 @@ def main():
             raise RuntimeError("New runner did not receive a higher fencing token")
         manager_b = PersistentTaskManager(storage, fencing_context=context_b)
 
+        # Exercise real stale-task recovery against the staging backend while
+        # Runner B owns the global lease. The task-level lease is claimed by
+        # RecoveryController, and all task/recovery-event writes are fenced.
+        recovery_task = manager_b.create_task(
+            task_type="staging.fencing_recovery_validation",
+            payload={"marker": "UWP_STAGING_RECOVERY_VALIDATION", "validation_id": validation_id},
+            priority=1,
+            idempotency_key=f"{namespace}:recovery-task",
+        )
+        recovery_task_id = recovery_task["task_id"]
+        lifecycle_b = TaskLifecycleManager(manager_b)
+        lifecycle_b.mark_running(recovery_task_id)
+
+        def age_recovery_task(data):
+            target = data.get("tasks", {}).get(recovery_task_id)
+            if target is None or target.get("status") != "RUNNING":
+                raise RuntimeError("Staging recovery task was not RUNNING")
+            target["started_at"] = "2000-01-01T00:00:00+00:00"
+            target["updated_at"] = "2000-01-01T00:00:00+00:00"
+            return target
+
+        manager_b.mutate_tasks(age_recovery_task)
+        recovery = RecoveryController(
+            task_manager=manager_b,
+            lifecycle_manager=lifecycle_b,
+            retry_controller=RetryController(
+                manager_b, base_delay_seconds=1, max_delay_seconds=2
+            ),
+            stale_after_seconds=60,
+            lease_storage=storage,
+        )
+        recovered = recovery.recover_task(recovery_task_id)
+        saved_recovery_task = manager_b.get_task(recovery_task_id)
+        if not isinstance(recovered, dict) or recovered.get("status") != "RETRY":
+            raise RuntimeError("Staging watchdog recovery did not schedule RETRY")
+        if saved_recovery_task is None or saved_recovery_task.get("status") != "RETRY":
+            raise RuntimeError("Staging recovery task status was not persisted")
+        recovery_events = recovery.get_recovery_history(recovery_task_id)
+        event_types = {event.get("event_type") for event in recovery_events}
+        if not {"RECOVERY_STARTED", "RECOVERY_COMPLETED"}.issubset(event_types):
+            raise RuntimeError("Staging recovery lifecycle events were not persisted")
+        if not manager_b.delete_task(recovery_task_id):
+            raise RuntimeError("Could not delete the marked staging recovery task")
+
         # A stale runner must not create or mutate task state after B takes over.
         stale_task_rejected = False
         try:
@@ -162,6 +207,9 @@ def main():
             single_runner_contention_rejected=contention_rejected,
             successor_checkpoint_restored=True,
             successor_session_generation=restored_state["generation"],
+            stale_task_recovery_completed=True,
+            recovery_retry_persisted=True,
+            recovery_events_persisted=True,
             current_owner_write_accepted=True,
             cleanup_completed=True,
         )
