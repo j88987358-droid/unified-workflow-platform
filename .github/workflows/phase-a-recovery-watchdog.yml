@@ -33,6 +33,7 @@ permissions:
 concurrency:
   group: unified-workflow-platform-single-runner
   cancel-in-progress: false
+  queue: max
 
 jobs:
   recovery-watchdog:
