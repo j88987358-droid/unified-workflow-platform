@@ -41,7 +41,19 @@ def main():
     session_a = None
 
     try:
+        # Real backend contention check: Runner B must not acquire while A
+        # owns the global lease.
         lease_a.acquire()
+        contention_rejected = False
+        try:
+            lease_b.acquire()
+        except RuntimeError as exc:
+            if "Another runner currently holds the global runner lease" not in str(exc):
+                raise
+            contention_rejected = True
+        if not contention_rejected or lease_b._started:
+            raise RuntimeError("Global single-runner contention was not enforced")
+
         context_a = lease_a.fencing_context()
         manager_a = PersistentTaskManager(storage, fencing_context=context_a)
         task = manager_a.create_task(
@@ -69,6 +81,23 @@ def main():
 
         lease_b.acquire()
         context_b = lease_b.fencing_context()
+
+        # A successor session must restore the previous durable checkpoint
+        # only after it has acquired the new global lease/fencing token.
+        session_b = RunnerSessionManager(
+            storage=storage,
+            namespace=namespace,
+            fencing_context=context_b,
+        )
+        restored_state = session_b.start(
+            run_id=f"{validation_id}-successor",
+            owner=owner_b,
+            allow_takeover=True,
+        )
+        if restored_state.get("checkpoint") != {"marker": "A_CHECKPOINT"}:
+            raise RuntimeError("Successor did not restore Runner A checkpoint")
+        if restored_state.get("generation") != 2:
+            raise RuntimeError("Successor session generation did not advance")
         if context_b[1] <= old_token:
             raise RuntimeError("New runner did not receive a higher fencing token")
         manager_b = PersistentTaskManager(storage, fencing_context=context_b)
@@ -125,6 +154,9 @@ def main():
             stale_task_create_rejected=stale_task_rejected,
             stale_retry_rejected=stale_retry_rejected,
             stale_checkpoint_rejected=stale_checkpoint_rejected,
+            single_runner_contention_rejected=contention_rejected,
+            successor_checkpoint_restored=True,
+            successor_session_generation=restored_state["generation"],
             current_owner_write_accepted=True,
             cleanup_completed=True,
         )
