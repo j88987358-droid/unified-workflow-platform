@@ -29,6 +29,7 @@ def main():
     owner_b = f"staging-fence-b-{validation_id}"
     namespace = f"uwp:staging:fencing:{validation_id}"
     task_id = None
+    recovery_task_id = None
     # RunnerSessionManager persists to f"{namespace}:state". Keep cleanup
     # pointed at the exact key used by the manager.
     session_key = f"{namespace}:state"
@@ -218,24 +219,56 @@ def main():
         # acquired the lease, A is stale and must never be used for cleanup.
         active_manager = manager_b if lease_b._started else manager_a
         if active_manager is not None:
-            if task_id is not None:
-                try:
-                    active_manager.delete_task(task_id)
-                except Exception:
-                    pass
+            for cleanup_task_id in (recovery_task_id, task_id):
+                if cleanup_task_id is not None:
+                    try:
+                        active_manager.delete_task(cleanup_task_id)
+                    except Exception as cleanup_exc:
+                        log(
+                            "staging_cleanup_task_failed",
+                            error_type=type(cleanup_exc).__name__,
+                        )
             try:
                 storage.delete(session_key)
-            except Exception:
-                pass
-        if lease_b._started:
-            lease_b.release()
-        if lease_a._started:
-            lease_a.release()
+            except Exception as cleanup_exc:
+                log(
+                    "staging_cleanup_session_failed",
+                    error_type=type(cleanup_exc).__name__,
+                )
+        for lease_name, lease in (("b", lease_b), ("a", lease_a)):
+            if lease._started:
+                try:
+                    lease.release()
+                except Exception as cleanup_exc:
+                    log(
+                        "staging_cleanup_lease_release_failed",
+                        lease=lease_name,
+                        error_type=type(cleanup_exc).__name__,
+                    )
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        log("staging_fencing_validation_failed", error_type=type(exc).__name__, error=str(exc))
+        cause = exc.__cause__
+        error_text = str(exc)
+        cause_text = str(cause) if cause is not None else None
+        # Redact deployment credentials/URL if a lower-level request error
+        # happens to include them in its message.
+        for secret in (
+            os.environ.get("STAGING_APPS_SCRIPT_TOKEN", ""),
+            os.environ.get("STAGING_APPS_SCRIPT_URL", ""),
+        ):
+            if secret:
+                error_text = error_text.replace(secret, "<redacted>")
+                if cause_text is not None:
+                    cause_text = cause_text.replace(secret, "<redacted>")
+        log(
+            "staging_fencing_validation_failed",
+            error_type=type(exc).__name__,
+            error=error_text,
+            cause_type=type(cause).__name__ if cause is not None else None,
+            cause=cause_text,
+        )
         sys.exit(1)
