@@ -30,8 +30,10 @@ permissions:
 
 # Serialize with the production runner. The watchdog also takes the shared
 # Apps Script lease, so only one platform owner can perform recovery at a time.
+# Read-only scheduled/manual inspections must not queue ahead of a successor runner.
+# Mutating recovery shares the runner queue and therefore remains single-owner.
 concurrency:
-  group: unified-workflow-platform-single-runner
+  group: ${{ (github.event_name == 'schedule' || inputs.mode == 'dry_run') && 'unified-workflow-platform-watchdog-readonly' || 'unified-workflow-platform-single-runner' }}
   cancel-in-progress: false
   queue: max
 
