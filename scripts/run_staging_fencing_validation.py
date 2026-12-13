@@ -28,7 +28,9 @@ def main():
     owner_b = f"staging-fence-b-{validation_id}"
     namespace = f"uwp:staging:fencing:{validation_id}"
     task_id = None
-    session_key = f"{namespace}:session:state"
+    # RunnerSessionManager persists to f"{namespace}:state". Keep cleanup
+    # pointed at the exact key used by the manager.
+    session_key = f"{namespace}:state"
 
     lease_a = RunnerLeaseManager(
         storage, lease_seconds=30, heartbeat_interval=10, owner=owner_a
@@ -143,8 +145,11 @@ def main():
         if manager_b.get_task(task_id).get("status") != "SUCCESS":
             raise RuntimeError("Current runner could not mutate task state")
 
-        manager_b.delete_task(task_id)
+        if not manager_b.delete_task(task_id):
+            raise RuntimeError("Could not delete the marked staging task")
         storage.delete(session_key)
+        if storage.get(session_key) is not None:
+            raise RuntimeError("Staging runner session cleanup verification failed")
 
         log(
             "staging_fencing_validation_passed",
