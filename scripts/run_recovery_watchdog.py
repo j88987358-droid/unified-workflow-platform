@@ -34,6 +34,23 @@ def _has_resumable_work(counts):
     return any(counts.get(status, 0) for status in ("pending", "retry"))
 
 
+def _has_pending_session_handoff(storage, counts):
+    """Recognize an explicitly pending session when task creation never began.
+
+    A HANDOFF_PENDING session can be left by initialization failure before
+    collection tasks are seeded. Only use this fallback when no RUNNING task
+    remains; active or unverified task leases must not trigger a successor.
+    """
+    if counts.get("running", 0):
+        return False
+    state = storage.get("runner_session:state")
+    return (
+        isinstance(state, dict)
+        and state.get("status") == "HANDOFF_PENDING"
+        and state.get("queue_pending") is True
+    )
+
+
 def _build_storage():
     url = os.environ.get("GOOGLE_APPS_SCRIPT_URL", "").strip()
     token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
@@ -196,10 +213,12 @@ def run_watchdog(storage=None, lease_manager_factory=None, dispatch=None):
         recovered = recovery.recover_stale_tasks()
         runner_lease.check()
         counts = _task_status_counts(task_manager)
-        resumable_work = _has_resumable_work(counts)
+        pending_session_handoff = _has_pending_session_handoff(storage, counts)
+        resumable_work = _has_resumable_work(counts) or pending_session_handoff
         print(
             f"recovery_watchdog_recovered={len(recovered)} "
             f"task_status_counts={counts} "
+            f"pending_session_handoff={str(pending_session_handoff).lower()} "
             f"resumable_work={str(resumable_work).lower()}"
         )
     finally:
