@@ -112,6 +112,7 @@ class FakeRuntime:
 class FakeRegistrar:
     def __init__(self, runtime):
         self.runtime = runtime
+        self.approvals = {"approved_worker_ids": ["demo"]}
 
     def register_all(self, context):
         assert context["storage"] is self.runtime.task_storage
