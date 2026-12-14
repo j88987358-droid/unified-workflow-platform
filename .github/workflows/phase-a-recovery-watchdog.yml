@@ -63,7 +63,7 @@ jobs:
         env:
           GITHUB_ACTIONS: "true"
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
-          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.GOOGLE_APPS_SCRIPT_TOKEN }}
+          GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
           UWP_RECOVERY_STALE_AFTER_SECONDS: "900"
           UWP_RECOVERY_MODE: ${{ github.event_name == 'schedule' && 'recover' || inputs.mode || 'dry_run' }}
           UWP_RECOVERY_APPROVED: ${{ github.event_name == 'schedule' && 'true' || inputs.approve_recovery || false }}
