@@ -218,12 +218,13 @@ test('monitoring upsert durably stores records and deduplicates by source plus s
 
   const sheet = spreadsheet.getSheetByName('MonitoredItems');
   assert.ok(sheet);
-  assert.equal(sheet.getLastRow(), rowsBefore + 1, 'duplicate source record must not append a second row');
   const redditRow = sheet.data.find(row => row[0] === 'reddit:post-123');
   assert.ok(redditRow, 'persisted Reddit row must be present');
   assert.equal(redditRow[1], 'reddit');
   assert.equal(redditRow[2], 'post-123');
   assert.deepEqual(JSON.parse(redditRow[3]), updatedRecord);
+
+  assert.equal(sheet.getLastRow(), rowsBefore + 1, 'duplicate source record must not append a second row');
 
   const sameIdDifferentSource = call('monitor_upsert', {
     ...fence,
