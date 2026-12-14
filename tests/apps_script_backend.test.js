@@ -203,6 +203,8 @@ test('monitoring upsert durably stores records and deduplicates by source plus s
     title: 'Original title',
     content: 'Original body'
   };
+  const sheetBefore = spreadsheet.getSheetByName('MonitoredItems');
+  const rowsBefore = sheetBefore ? sheetBefore.getLastRow() : 0;
   const first = call('monitor_upsert', { ...fence, record: firstRecord });
   assert.equal(first.success, true);
   assert.equal(first.inserted, true);
@@ -216,14 +218,12 @@ test('monitoring upsert durably stores records and deduplicates by source plus s
 
   const sheet = spreadsheet.getSheetByName('MonitoredItems');
   assert.ok(sheet);
-  assert.equal(sheet.getLastRow(), 2, 'duplicate source record must not append a second row');
-  assert.equal(sheet.data[1][0], 'reddit:post-123');
-  assert.equal(sheet.data[1][1], 'reddit');
-  assert.equal(sheet.data[1][2], 'post-123');
-  assert.deepEqual(
-    JSON.parse(sheet.data[1][3]),
-    updatedRecord
-  );
+  assert.equal(sheet.getLastRow(), rowsBefore + 1, 'duplicate source record must not append a second row');
+  const redditRow = sheet.data.find(row => row[0] === 'reddit:post-123');
+  assert.ok(redditRow, 'persisted Reddit row must be present');
+  assert.equal(redditRow[1], 'reddit');
+  assert.equal(redditRow[2], 'post-123');
+  assert.deepEqual(JSON.parse(redditRow[3]), updatedRecord);
 
   const sameIdDifferentSource = call('monitor_upsert', {
     ...fence,
@@ -231,7 +231,7 @@ test('monitoring upsert durably stores records and deduplicates by source plus s
   });
   assert.equal(sameIdDifferentSource.success, true);
   assert.equal(sameIdDifferentSource.inserted, true);
-  assert.equal(sheet.getLastRow(), 3, 'different sources may legitimately reuse a source_id');
+  assert.equal(sheet.getLastRow(), rowsBefore + 2, 'different sources may legitimately reuse a source_id');
 
   assert.equal(call('runner_lease_release', fence).released, true);
 });
