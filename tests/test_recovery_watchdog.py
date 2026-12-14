@@ -255,3 +255,23 @@ def test_watchdog_never_dispatches_if_global_lease_release_is_unconfirmed():
         )
 
     assert events == ["acquire", "check", "release"]
+
+def test_watchdog_backend_unavailable_fails_closed_without_successor_dispatch(monkeypatch):
+    monkeypatch.setenv("UWP_RECOVERY_MODE", "recover")
+    monkeypatch.setenv("UWP_RECOVERY_APPROVED", "true")
+    dispatch_calls = []
+
+    def unavailable_storage():
+        raise RuntimeError("simulated Apps Script backend outage")
+
+    monkeypatch.setattr(watchdog, "_build_storage", unavailable_storage)
+    monkeypatch.setattr(
+        watchdog,
+        "_dispatch_successor",
+        lambda: dispatch_calls.append("dispatch"),
+    )
+
+    with pytest.raises(RuntimeError, match="simulated Apps Script backend outage"):
+        watchdog.main()
+
+    assert dispatch_calls == []
