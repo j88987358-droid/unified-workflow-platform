@@ -68,6 +68,7 @@ jobs:
         run: |
           python -m py_compile scripts/live_apps_script_concurrency.py
           python -m py_compile scripts/run_runner_session.py
+          python -m py_compile scripts/run_staging_successor_handoff.py
 
       - name: Upload Python test report
         if: always()
