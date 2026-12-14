@@ -190,6 +190,52 @@ test('monitoring upserts require the current global runner fence', () => {
   }).released, true);
 });
 
+test('monitoring upsert durably stores records and deduplicates by source plus source_id', () => {
+  const acquired = call('runner_lease_acquire', { owner: 'monitor-persist-runner', lease_seconds: 180 });
+  assert.equal(acquired.acquired, true);
+  const fence = {
+    owner: 'monitor-persist-runner',
+    fencing_token: acquired.fencing_token
+  };
+  const firstRecord = {
+    source: 'Reddit',
+    source_id: 'post-123',
+    title: 'Original title',
+    content: 'Original body'
+  };
+  const first = call('monitor_upsert', { ...fence, record: firstRecord });
+  assert.equal(first.success, true);
+  assert.equal(first.inserted, true);
+  assert.equal(first.sheet, 'MonitoredItems');
+
+  const updatedRecord = { ...firstRecord, title: 'Updated title' };
+  const second = call('monitor_upsert', { ...fence, record: updatedRecord });
+  assert.equal(second.success, true);
+  assert.equal(second.inserted, false);
+  assert.equal(second.record_key, 'reddit:post-123');
+
+  const sheet = spreadsheet.getSheetByName('MonitoredItems');
+  assert.ok(sheet);
+  assert.equal(sheet.getLastRow(), 2, 'duplicate source record must not append a second row');
+  assert.equal(sheet.data[1][0], 'reddit:post-123');
+  assert.equal(sheet.data[1][1], 'reddit');
+  assert.equal(sheet.data[1][2], 'post-123');
+  assert.deepEqual(
+    JSON.parse(sheet.data[1][3]),
+    updatedRecord
+  );
+
+  const sameIdDifferentSource = call('monitor_upsert', {
+    ...fence,
+    record: { source: 'hackernews', source_id: 'post-123', title: 'Separate source' }
+  });
+  assert.equal(sameIdDifferentSource.success, true);
+  assert.equal(sameIdDifferentSource.inserted, true);
+  assert.equal(sheet.getLastRow(), 3, 'different sources may legitimately reuse a source_id');
+
+  assert.equal(call('runner_lease_release', fence).released, true);
+});
+
 test('compare-and-set write requires valid API token', () => {
   const denied = call('compare_and_set', { key: 'secure', expected_revision: 0, new_value: { x: 1 } }, 'bad-token');
   assert.equal(denied.success, false);
