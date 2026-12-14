@@ -97,6 +97,18 @@ def _ensure_collector_tasks(task_manager, registered_worker_ids):
     return created
 
 
+def _require_approved_workers_registered(expected_worker_ids, registration):
+    """Fail closed when any explicitly approved worker could not initialize."""
+    expected = set(expected_worker_ids)
+    registered = set((registration.get("workers") or {}).keys())
+    missing = sorted(expected - registered)
+    if missing:
+        raise RuntimeError(
+            "Approved workers failed to register; refusing partial collection: "
+            + ", ".join(missing)
+        )
+
+
 def _task_status_counts(task_manager):
     """Return task counts without exposing task payloads or source content."""
     statuses = ("PENDING", "RUNNING", "SUCCESS", "FAILED", "RETRY", "DEAD_LETTER")
@@ -162,6 +174,13 @@ def run_session():
                 "github_run_id": os.environ.get("GITHUB_RUN_ID"),
                 "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
             }
+        )
+
+        # Do not silently run a partial source set when an approved worker
+        # fails to initialize (for example, missing Reddit credentials).
+        _require_approved_workers_registered(
+            registrar.approvals["approved_worker_ids"],
+            registration,
         )
 
         # Seed an hourly collection task for every approved and successfully
