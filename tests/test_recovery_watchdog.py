@@ -108,6 +108,73 @@ def test_watchdog_does_not_dispatch_when_queue_is_empty():
     assert result["dispatch_output"] is None
 
 
+def test_watchdog_dispatches_pending_session_handoff_when_task_creation_never_started():
+    storage = InMemoryStorage()
+    storage.set("runner_session:state", {
+        "status": "HANDOFF_PENDING",
+        "queue_pending": True,
+        "checkpoint": None,
+    })
+    lease_manager = RunnerLeaseManager(storage, owner="watchdog-owner")
+    events = []
+
+    def dispatch():
+        with pytest.raises(RuntimeError, match="not held"):
+            lease_manager.check()
+        events.append("dispatch")
+        return "queued"
+
+    result = watchdog.run_watchdog(
+        storage=storage,
+        lease_manager_factory=lambda: lease_manager,
+        dispatch=dispatch,
+    )
+
+    assert result["successor_requested"] is True
+    assert result["dispatch_output"] == "queued"
+    assert events == ["dispatch"]
+
+
+def test_watchdog_does_not_use_session_handoff_when_running_task_remains():
+    storage = InMemoryStorage()
+    _make_stale_running_task(storage)
+    storage.set("runner_session:state", {
+        "status": "HANDOFF_PENDING",
+        "queue_pending": True,
+    })
+    # Keep the task lease active so recovery must leave the RUNNING task alone.
+    task_manager = PersistentTaskManager(storage)
+    task_id = task_manager.list_tasks(status="RUNNING")[0]["task_id"]
+    storage.lease_start(task_id, owner="external-owner", lease_seconds=600)
+    lease_manager = RunnerLeaseManager(storage, owner="watchdog-owner")
+
+    result = watchdog.run_watchdog(
+        storage=storage,
+        lease_manager_factory=lambda: lease_manager,
+        dispatch=lambda: pytest.fail("active running task must suppress session fallback"),
+    )
+
+    assert result["task_status_counts"]["running"] == 1
+    assert result["successor_requested"] is False
+
+
+def test_watchdog_ignores_non_pending_session_states_for_empty_queue():
+    storage = InMemoryStorage()
+    storage.set("runner_session:state", {
+        "status": "COMPLETED",
+        "queue_pending": True,
+    })
+    lease_manager = RunnerLeaseManager(storage, owner="watchdog-owner")
+
+    result = watchdog.run_watchdog(
+        storage=storage,
+        lease_manager_factory=lambda: lease_manager,
+        dispatch=lambda: pytest.fail("completed session must not dispatch"),
+    )
+
+    assert result["successor_requested"] is False
+
+
 def test_watchdog_skips_when_another_runner_holds_global_lease():
     storage = InMemoryStorage()
     active_runner = RunnerLeaseManager(storage, owner="active-runner")
