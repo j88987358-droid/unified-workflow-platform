@@ -13,8 +13,7 @@ on:
         required: false
         default: ""
         type: string
-  # Intentionally manual-only until a dedicated recovery-only watchdog is
-  # implemented and tested. Do not schedule the production runner itself.
+  # Collection sessions remain manually started; the recovery watchdog handles scheduled recovery.
 
 permissions:
   contents: read
@@ -24,6 +23,7 @@ permissions:
 concurrency:
   group: unified-workflow-platform-single-runner
   cancel-in-progress: false
+  queue: max
 
 jobs:
   run-session:
