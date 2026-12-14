@@ -493,3 +493,16 @@ def test_reddit_worker_rejects_partial_three_client_configuration(monkeypatch):
     import pytest
     with pytest.raises(RuntimeError, match="all three numbered Reddit credential sets"):
         worker.initialize({"storage": InMemoryStorage()})
+
+
+def test_public_source_workers_are_explicitly_approved_for_runner_registration():
+    import json
+
+    approvals = json.loads(
+        Path("config/registration-approvals.json").read_text(encoding="utf-8")
+    )
+
+    assert approvals["approved_worker_ids"] == [
+        "hackernews_collector",
+        "reddit_collector",
+    ]
