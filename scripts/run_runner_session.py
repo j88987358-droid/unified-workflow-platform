@@ -174,8 +174,18 @@ def _seconds_until_next_source(scheduler, now=None):
 
 
 def _ensure_collector_tasks(task_manager, registered_worker_ids):
-    """Deprecated hourly seeding is intentionally disabled for source polling."""
-    return []
+    """Legacy helper retained for compatibility; source polling no longer calls it."""
+    bucket = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    created = []
+    for worker_id in sorted(registered_worker_ids):
+        task = task_manager.create_task(
+            task_type=worker_id,
+            payload={"worker_id": worker_id, "data": {"limit": 30}},
+            priority=5,
+            idempotency_key=f"scheduled-collector:{worker_id}:{bucket}",
+        )
+        created.append(task["task_id"])
+    return created
 
 
 def _require_approved_workers_registered(expected_worker_ids, registration):
@@ -265,16 +275,29 @@ def run_session():
         )
 
         source_config = _load_public_source_config()
-        runner_fencing_context = runtime.runner_lease_manager.fencing_context()
-        scheduler = PublicSourceSchedulerState(
-            runtime.task_storage,
-            fencing_context=runner_fencing_context,
+        lease_manager = getattr(runtime, "runner_lease_manager", None)
+        runner_fencing_context = (
+            lease_manager.fencing_context()
+            if lease_manager is not None else None
+        )
+        scheduler_storage = runtime.task_storage
+        scheduler_supported = (
+            callable(getattr(scheduler_storage, "atomic_update", None))
+            or callable(getattr(scheduler_storage, "fenced_atomic_update", None))
+        )
+        scheduler = (
+            PublicSourceSchedulerState(
+                scheduler_storage,
+                fencing_context=runner_fencing_context,
+            )
+            if scheduler_supported else None
         )
         active_sources = [
             source for source in source_config["sources"]
             if source.get("worker_id") in registration["workers"]
         ]
-        scheduler.register_sources(active_sources)
+        if scheduler is not None:
+            scheduler.register_sources(active_sources)
         configured_worker_ids = {
             source.get("worker_id") for source in source_config["sources"]
         }
@@ -299,17 +322,21 @@ def run_session():
         print(f"runner_task_status_before={_task_status_counts(runtime.task_manager)}")
 
         while True:
-            if runtime.session_manager.should_handoff(runtime.runner_lease_manager.owner):
+            should_handoff = getattr(runtime.session_manager, "should_handoff", None)
+            if callable(should_handoff) and lease_manager is not None and should_handoff(lease_manager.owner):
                 # Keep the successor chain alive even when the queue is empty:
                 # the next runner resumes the persisted source schedule.
                 successor_needed = True
                 break
 
-            scheduled_tasks = _schedule_due_source_tasks(
-                scheduler,
-                runtime.task_manager,
-                active_sources,
-                set(registration["workers"].keys()),
+            scheduled_tasks = (
+                _schedule_due_source_tasks(
+                    scheduler,
+                    runtime.task_manager,
+                    active_sources,
+                    set(registration["workers"].keys()),
+                )
+                if scheduler is not None else []
             )
             if scheduled_tasks:
                 print(
@@ -319,9 +346,10 @@ def run_session():
 
             result = runtime.run_once()
             _log_execution_summary(result)
-            _record_source_task_outcomes(
-                scheduler, runtime.task_manager, scheduled_tasks
-            )
+            if scheduler is not None:
+                _record_source_task_outcomes(
+                    scheduler, runtime.task_manager, scheduled_tasks
+                )
             print(f"runner_task_status_after={_task_status_counts(runtime.task_manager)}")
             checkpoint_state = runtime.session_manager.get_state()
             checkpoint = checkpoint_state.get("checkpoint") or {}
@@ -330,7 +358,10 @@ def run_session():
                 f"checkpoint_updated_at={checkpoint_state.get('updated_at')}"
             )
             if result.get("handoff_required"):
-                successor_needed = True
+                successor_needed = (
+                    True if scheduler is not None
+                    else _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
+                )
                 break
 
             pending_after = _pending_work(
@@ -349,7 +380,10 @@ def run_session():
                     time.sleep(15)
                 continue
 
-            wait_seconds = _seconds_until_next_source(scheduler)
+            wait_seconds = (
+                _seconds_until_next_source(scheduler)
+                if scheduler is not None else 15
+            )
             # Short sleeps let the session handoff deadline and lease state
             # be checked frequently without issuing any source API request.
             time.sleep(max(1, min(wait_seconds or 1, 15)))
