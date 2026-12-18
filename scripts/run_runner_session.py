@@ -111,6 +111,8 @@ def _schedule_due_source_tasks(
         payload_data = {
             "limit": min(int(source.get("max_items_per_poll", 100)), 100),
         }
+        if source_id == "hacker_news":
+            payload_data["query"] = source.get("query", "automation")
         cursor = state.get("last_cursor")
         if cursor is not None:
             overlap = int(source.get("overlap_window_seconds", 120))
