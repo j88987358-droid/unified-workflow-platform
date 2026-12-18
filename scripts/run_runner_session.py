@@ -104,6 +104,10 @@ def _schedule_due_source_tasks(
         if source_id not in due_ids or worker_id not in registered_worker_ids:
             continue
         state = scheduler.get(source_id)
+        if state.get("active_task_id"):
+            existing = task_manager.get_task(state["active_task_id"])
+            if existing and existing.get("status") in {"PENDING", "RUNNING", "RETRY"}:
+                continue
         payload_data = {
             "limit": min(int(source.get("max_items_per_poll", 100)), 100),
         }
@@ -119,6 +123,7 @@ def _schedule_due_source_tasks(
             priority=5,
             idempotency_key=f"public-source:{source_id}:{minute_bucket}",
         )
+        scheduler.record_task_scheduled(source_id, task["task_id"])
         created.append((source_id, task["task_id"]))
     return created
 
@@ -136,6 +141,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
                 source_id,
                 cursor=result.get("max_created_at_i"),
                 request_count=int(result.get("request_count", 1)),
+                task_id=task_id,
                 now=datetime.now(timezone.utc),
             )
         elif status in {"RETRY", "FAILED", "DEAD_LETTER"}:
@@ -143,7 +149,8 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
             details = history[-1].get("details") if history else {}
             error = (details or {}).get("error") or f"collector task ended in {status}"
             scheduler.record_failure(
-                source_id, str(error), now=datetime.now(timezone.utc)
+                source_id, str(error), task_id=task_id,
+                now=datetime.now(timezone.utc)
             )
 
 
