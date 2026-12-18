@@ -1,0 +1,99 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+from platform_core.storage.memory_storage import InMemoryStorage
+
+
+def fixed_clock():
+    return datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+
+
+def test_register_sources_preserves_existing_cursor_and_state():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+    scheduler.record_success("hn", cursor=123, now=fixed_clock())
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 120}])
+
+    state = scheduler.get("hn")
+    assert state["last_cursor"] == 123
+    assert state["last_success_at"] == "2026-12-18T12:00:00+00:00"
+    assert state["target_interval_seconds"] == 120
+
+
+def test_due_sources_respects_next_due_and_enabled_flag():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([
+        {"id": "hn", "enabled": True, "target_interval_seconds": 60},
+        {"id": "disabled", "enabled": False, "target_interval_seconds": 60},
+    ])
+    scheduler.record_success("hn", cursor=1, now=fixed_clock())
+
+    assert scheduler.due_sources(fixed_clock()) == []
+    later = datetime(2026, 12, 18, 12, 1, tzinfo=timezone.utc)
+    assert scheduler.due_sources(later) == ["hn"]
+
+
+def test_success_persists_cursor_and_schedules_next_poll():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+
+    state = scheduler.record_success("hn", cursor="50733215", now=fixed_clock())
+
+    assert state["last_cursor"] == "50733215"
+    assert state["next_due_at"] == "2026-12-18T12:01:00+00:00"
+    assert state["consecutive_failures"] == 0
+    assert state["last_error"] is None
+
+
+def test_failure_uses_exponential_backoff_and_retry_after_floor():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+
+    first = scheduler.record_failure("hn", "HTTP 503", now=fixed_clock())
+    assert first["consecutive_failures"] == 1
+    assert first["retry_after"] == "2026-12-18T12:00:30+00:00"
+
+    second = scheduler.record_failure(
+        "hn", "HTTP 429", retry_after_seconds=120, now=fixed_clock()
+    )
+    assert second["consecutive_failures"] == 2
+    assert second["retry_after"] == "2026-12-18T12:02:00+00:00"
+    assert scheduler.due_sources(fixed_clock()) == []
+
+
+def test_success_clears_failure_and_retry_state():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+    scheduler.record_failure("hn", "temporary error", now=fixed_clock())
+
+    state = scheduler.record_success("hn", cursor=88, now=fixed_clock())
+    assert state["last_error"] is None
+    assert state["retry_after"] is None
+    assert state["consecutive_failures"] == 0
+
+
+def test_production_scheduler_requires_fenced_atomic_storage():
+    class UnsafeStorage:
+        def get(self, key):
+            return None
+
+        def atomic_update(self, key, updater):
+            return updater(None)
+
+    with pytest.raises(RuntimeError, match="server-enforced runner fencing"):
+        PublicSourceSchedulerState(
+            UnsafeStorage(), fencing_context=("runner-a", 1), clock=fixed_clock
+        )
+
+
+def test_invalid_source_interval_is_rejected():
+    scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+    with pytest.raises(ValueError, match="positive interval"):
+        scheduler.register_sources([{"id": "hn", "target_interval_seconds": 0}])
