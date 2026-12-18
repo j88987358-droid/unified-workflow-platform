@@ -619,7 +619,7 @@ def test_successful_hackernews_task_persists_cursor_and_releases_active_task():
         "request_count": 1,
     }})
 
-    _record_source_task_outcomes(scheduler, manager)
+    _record_source_task_outcomes(scheduler, manager, now=now)
 
     state = scheduler.get("hacker_news")
     assert state["last_cursor"] == 1797600000
