@@ -20,6 +20,10 @@ class PublicSourceSchedulerState:
         "last_error": None,
         "consecutive_failures": 0,
         "retry_after": None,
+        "etag": None,
+        "last_modified": None,
+        "last_poll_status": None,
+        "last_request_count": 0,
         "updated_at": None,
     }
 
@@ -110,8 +114,25 @@ class PublicSourceSchedulerState:
                 due.append(source_id)
         return sorted(due)
 
-    def record_success(self, source_id, cursor=None, now=None):
+    def request_headers(self, source_id):
+        """Return conditional GET headers saved from the previous response."""
+        state = self.get(source_id)
+        headers = {}
+        if state.get("etag"):
+            headers["If-None-Match"] = state["etag"]
+        if state.get("last_modified"):
+            headers["If-Modified-Since"] = state["last_modified"]
+        return headers
+
+    def record_success(
+        self, source_id, cursor=None, now=None, etag=None,
+        last_modified=None, status_code=200, request_count=1,
+    ):
         timestamp = self._iso(now or self.clock())
+        if type(request_count) is not int or request_count < 0:
+            raise ValueError("request_count must be a non-negative integer")
+        if type(status_code) is not int or status_code < 100 or status_code > 599:
+            raise ValueError("status_code must be a valid HTTP status")
 
         def apply(current):
             state = current if isinstance(current, dict) else {}
@@ -123,6 +144,10 @@ class PublicSourceSchedulerState:
                 "last_cursor": cursor if cursor is not None else item.get("last_cursor"),
                 "last_success_at": timestamp,
                 "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
+                "etag": etag if etag is not None else item.get("etag"),
+                "last_modified": last_modified if last_modified is not None else item.get("last_modified"),
+                "last_poll_status": status_code,
+                "last_request_count": request_count,
                 "last_error": None,
                 "consecutive_failures": 0,
                 "retry_after": None,
@@ -163,3 +188,10 @@ class PublicSourceSchedulerState:
             return state
 
         return self._mutate(apply)[source_id]
+
+
+    def record_not_modified(self, source_id, now=None):
+        """Record a conditional GET 304 without moving the incremental cursor."""
+        return self.record_success(
+            source_id, cursor=None, now=now, status_code=304, request_count=1
+        )
