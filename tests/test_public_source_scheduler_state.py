@@ -97,3 +97,32 @@ def test_invalid_source_interval_is_rejected():
     scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
     with pytest.raises(ValueError, match="positive interval"):
         scheduler.register_sources([{"id": "hn", "target_interval_seconds": 0}])
+
+
+
+def test_conditional_request_headers_are_persisted_and_reused():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+
+    scheduler.record_success(
+        "hn", cursor=100, now=fixed_clock(),
+        etag='"abc123"', last_modified="Thu, 18 Dec 2026 12:00:00 GMT",
+    )
+    assert scheduler.request_headers("hn") == {
+        "If-None-Match": '"abc123"',
+        "If-Modified-Since": "Thu, 18 Dec 2026 12:00:00 GMT",
+    }
+
+
+def test_not_modified_response_keeps_cursor_and_schedules_next_poll():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage, clock=fixed_clock)
+    scheduler.register_sources([{"id": "hn", "enabled": True, "target_interval_seconds": 60}])
+    scheduler.record_success("hn", cursor=123, now=fixed_clock())
+
+    state = scheduler.record_not_modified("hn", now=fixed_clock())
+    assert state["last_cursor"] == 123
+    assert state["last_poll_status"] == 304
+    assert state["last_request_count"] == 1
+    assert state["next_due_at"] == "2026-12-18T12:01:00+00:00"
