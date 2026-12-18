@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "search_mode": "broad_filtered",
+  "enabled": true,
+  "description": "Bounded broad discovery for public discussions of repetitive business work and automation opportunities. Intervals are scheduler targets, not provider rate-limit guarantees.",
+  "discovery_topics": [
+    "repetitive manual work",
+    "manual data entry",
+    "customer support workload",
+    "inventory management",
+    "business reporting",
+    "workflow bottlenecks",
+    "repetitive email tasks",
+    "manual document processing",
+    "API integration difficulties",
+    "AI agent opportunities",
+    "spreadsheet workflow automation",
+    "approval and handoff delays"
+  ],
+  "scoring_hints": [
+    "frequency_or_repetition",
+    "time_or_cost_impact",
+    "clear_current_manual_process",
+    "business_context",
+    "automation_feasibility",
+    "evidence_of_existing_pain"
+  ],
+  "collection_policy": {
+    "collect_public_content_only": true,
+    "store_source_url_and_source_id": true,
+    "deduplicate_by_source_and_source_id": true,
+    "use_overlap_window_for_incremental_scans": true,
+    "honor_retry_after": true,
+    "exponential_backoff_for_transient_failures": true,
+    "stop_or_defer_on_provider_throttle": true,
+    "no_private_or_authenticated_user_content": true,
+    "no_unbounded_instance_or_repository_crawling": true
+  },
+  "sources": [
+    {
+      "id": "github_issues",
+      "name": "GitHub Issues REST API",
+      "enabled": true,
+      "worker_id": "github_issues_collector",
+      "mode": "poll",
+      "target_interval_seconds": 60,
+      "incremental_parameter": "since",
+      "scope": "broad_search_terms_with_bounded_query_fanout",
+      "auth": "github_token_recommended",
+      "notes": "Use conditional requests where supported; paginate within request budget; avoid polling every repository independently."
+    },
+    {
+      "id": "stack_exchange",
+      "name": "Stack Exchange API",
+      "enabled": true,
+      "worker_id": "stackexchange_collector",
+      "mode": "poll",
+      "target_interval_seconds": 120,
+      "incremental_parameter": "fromdate",
+      "scope": "selected_sites_and_relevant_tags",
+      "auth": "optional_api_key",
+      "notes": "Respect API quota, cache/throttle rules and backoff; actual cadence may be lengthened automatically."
+    },
+    {
+      "id": "hacker_news",
+      "name": "Hacker News Algolia Search",
+      "enabled": true,
+      "worker_id": "hackernews_collector",
+      "mode": "poll",
+      "target_interval_seconds": 60,
+      "incremental_parameter": "created_at_i",
+      "scope": "broad_problem_keyword_queries",
+      "auth": "public",
+      "endpoint": "https://hn.algolia.com/api/v1/search_by_date",
+      "notes": "Replace current Firebase top-stories collector with Algolia search_by_date before enabling this source in collection."
+    },
+    {
+      "id": "discourse",
+      "name": "Discourse Public JSON or RSS",
+      "enabled": true,
+      "worker_id": "discourse_collector",
+      "mode": "poll",
+      "target_interval_seconds": 300,
+      "incremental_parameter": "instance_cursor_or_created_at",
+      "scope": "explicit_public_instance_allowlist",
+      "auth": "public",
+      "notes": "No unrestricted instance discovery; respect per-instance throttling and robots/terms."
+    },
+    {
+      "id": "devto",
+      "name": "DEV.to Public Articles API",
+      "enabled": true,
+      "worker_id": "devto_collector",
+      "mode": "poll",
+      "target_interval_seconds": 300,
+      "incremental_parameter": "published_timestamp_or_page_cursor",
+      "scope": "relevant_tags_and_published_date",
+      "auth": "public",
+      "notes": "Use relevant tags and published-date filters; keep page limits bounded."
+    },
+    {
+      "id": "lemmy",
+      "name": "Lemmy RSS/Atom and API",
+      "enabled": true,
+      "worker_id": "lemmy_collector",
+      "mode": "poll",
+      "target_interval_seconds": 300,
+      "incremental_parameter": "instance_cursor_or_published_at",
+      "scope": "explicit_public_instance_and_community_allowlist",
+      "auth": "public",
+      "notes": "Avoid federation-wide crawling; instance capabilities and limits vary."
+    },
+    {
+      "id": "mastodon",
+      "name": "Mastodon Streaming API",
+      "enabled": true,
+      "worker_id": "mastodon_collector",
+      "mode": "stream_with_poll_fallback",
+      "target_interval_seconds": 60,
+      "fallback_interval_seconds": 60,
+      "incremental_parameter": "last_status_id",
+      "scope": "explicit_public_instance_and_hashtag_allowlist",
+      "auth": "instance_dependent",
+      "notes": "Prefer permitted streaming endpoints; polling is fallback only and must respect instance policies."
+    }
+  ]
+}
