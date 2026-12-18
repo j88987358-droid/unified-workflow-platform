@@ -504,27 +504,26 @@ def test_public_source_workers_are_explicitly_approved_for_runner_registration()
 
     assert approvals["approved_worker_ids"] == [
         "hackernews_collector",
-        "reddit_collector",
     ]
 
 
 
-def test_runner_fails_closed_when_approved_reddit_worker_does_not_register():
+def test_runner_fails_closed_when_approved_hackernews_worker_does_not_register():
     import pytest
     from scripts.run_runner_session import _require_approved_workers_registered
 
     registration = {
-        "workers": {"hackernews_collector": {"status": "READY"}},
+        "workers": {},
         "errors": [{
             "component": "worker",
-            "id": "reddit_collector",
-            "error": "Dependency not installed: praw",
+            "id": "hackernews_collector",
+            "error": "Worker initialization failed",
         }],
     }
 
-    with pytest.raises(RuntimeError, match="refusing partial collection: reddit_collector"):
+    with pytest.raises(RuntimeError, match="refusing partial collection: hackernews_collector"):
         _require_approved_workers_registered(
-            ["hackernews_collector", "reddit_collector"],
+            ["hackernews_collector"],
             registration,
         )
 
@@ -535,12 +534,11 @@ def test_runner_accepts_registration_when_all_approved_workers_are_ready():
     registration = {
         "workers": {
             "hackernews_collector": {"status": "READY"},
-            "reddit_collector": {"status": "READY"},
         },
         "errors": [],
     }
 
     _require_approved_workers_registered(
-        ["hackernews_collector", "reddit_collector"],
+        ["hackernews_collector"],
         registration,
     )
