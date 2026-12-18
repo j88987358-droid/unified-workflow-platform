@@ -138,9 +138,10 @@ def _schedule_due_source_tasks(
     return created
 
 
-def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None):
+def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, now=None):
     """Reconcile persisted in-flight tasks, including retries from earlier cycles."""
     scheduled_by_source = dict(scheduled_tasks or [])
+    current_time = now or datetime.now(timezone.utc)
     for source_id, state in scheduler.get_all().items():
         task_id = state.get("active_task_id") or scheduled_by_source.get(source_id)
         if not task_id:
@@ -156,7 +157,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None):
                 cursor=result.get("max_created_at_i"),
                 request_count=int(result.get("request_count", 1)),
                 task_id=task_id,
-                now=datetime.now(timezone.utc),
+                now=current_time,
             )
         elif status in {"FAILED", "DEAD_LETTER"}:
             history = task.get("history") or []
@@ -164,7 +165,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None):
             error = (details or {}).get("error") or f"collector task ended in {status}"
             scheduler.record_failure(
                 source_id, str(error), task_id=task_id,
-                now=datetime.now(timezone.utc)
+                now=current_time
             )
         # PENDING/RUNNING/RETRY retain the active task link. A retry may
         # complete in a later scheduler cycle; never advance its cursor early.
