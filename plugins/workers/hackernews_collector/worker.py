@@ -1,6 +1,7 @@
 """Collect public Hacker News stories through Algolia's date-ordered search API."""
 import os
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import requests
@@ -89,6 +90,9 @@ class HackerNewsCollectorWorker(BaseWorker):
 
         hits = payload["hits"]
         saved = 0
+        inserted_count = 0
+        duplicate_count = 0
+        sample_record = None
         max_created_at_i = None
         for hit in hits:
             if not isinstance(hit, dict) or hit.get("story_id") is not None:
@@ -110,7 +114,7 @@ class HackerNewsCollectorWorker(BaseWorker):
             raw_payload = dict(hit)
             if normalized_url:
                 raw_payload["url"] = normalized_url
-            self.repository.save_item({
+            record = {
                 "source": "hackernews",
                 "source_id": source_id,
                 "title": str(title),
@@ -121,7 +125,16 @@ class HackerNewsCollectorWorker(BaseWorker):
                 "score": hit.get("points"),
                 "num_comments": hit.get("num_comments"),
                 "raw_payload": raw_payload,
-            })
+                "collected_at": datetime.now(timezone.utc).isoformat(),
+                "processing_status": "NEW",
+            }
+            upsert_result = self.repository.save_item(record)
+            if upsert_result.get("inserted") is True:
+                inserted_count += 1
+            else:
+                duplicate_count += 1
+            if sample_record is None:
+                sample_record = record
             saved += 1
 
         nb_pages = max(0, int(payload.get("nbPages", 0)))
@@ -134,6 +147,9 @@ class HackerNewsCollectorWorker(BaseWorker):
             "nb_pages": nb_pages,
             "requested": len(hits),
             "saved": saved,
+            "inserted_count": inserted_count,
+            "duplicate_count": duplicate_count,
+            "sample_record": sample_record,
             "max_created_at_i": max_created_at_i,
             "request_count": 1,
         }
