@@ -521,3 +521,66 @@ def test_active_global_runner_lease_blocks_second_session_after_stale_runner(mon
     # replacement was correctly denied.
     stale_runner.shutdown()
     assert storage.runner_lease_check(stale_owner, stale_token)["valid"] is False
+
+
+
+def test_due_source_scheduler_creates_one_task_and_persists_active_link():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from scripts.run_runner_session import _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    task_manager = PersistentTaskManager(storage)
+    source = {
+        "id": "hacker_news",
+        "worker_id": "hackernews_collector",
+        "target_interval_seconds": 60,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+
+    first = _schedule_due_source_tasks(
+        scheduler, task_manager, [source], {"hackernews_collector"}, now=now
+    )
+    second = _schedule_due_source_tasks(
+        scheduler, task_manager, [source], {"hackernews_collector"}, now=now
+    )
+
+    assert len(first) == 1
+    assert second == []
+    task = task_manager.get_task(first[0][1])
+    assert task["payload"]["data"]["query"] == "automation"
+    assert task["payload"]["data"]["limit"] == 100
+    assert scheduler.get("hacker_news")["active_task_id"] == first[0][1]
+
+
+def test_due_source_scheduler_restores_incremental_cursor_with_overlap():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from scripts.run_runner_session import _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    task_manager = PersistentTaskManager(storage)
+    source = {
+        "id": "hacker_news",
+        "worker_id": "hackernews_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    first_time = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    scheduler.record_success("hacker_news", cursor=1000, now=first_time)
+    next_time = datetime(2026, 12, 18, 12, 1, tzinfo=timezone.utc)
+
+    scheduled = _schedule_due_source_tasks(
+        scheduler, task_manager, [source], {"hackernews_collector"}, now=next_time
+    )
+
+    task = task_manager.get_task(scheduled[0][1])
+    assert task["payload"]["data"]["after"] == 880
