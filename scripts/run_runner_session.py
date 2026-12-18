@@ -128,9 +128,13 @@ def _schedule_due_source_tasks(
     return created
 
 
-def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
-    """Advance cursors only after durable task success; retain them on failure."""
-    for source_id, task_id in scheduled_tasks:
+def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None):
+    """Reconcile persisted in-flight tasks, including retries from earlier cycles."""
+    scheduled_by_source = dict(scheduled_tasks or [])
+    for source_id, state in scheduler.get_all().items():
+        task_id = state.get("active_task_id") or scheduled_by_source.get(source_id)
+        if not task_id:
+            continue
         task = task_manager.get_task(task_id)
         if not task:
             continue
@@ -144,7 +148,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
                 task_id=task_id,
                 now=datetime.now(timezone.utc),
             )
-        elif status in {"RETRY", "FAILED", "DEAD_LETTER"}:
+        elif status in {"FAILED", "DEAD_LETTER"}:
             history = task.get("history") or []
             details = history[-1].get("details") if history else {}
             error = (details or {}).get("error") or f"collector task ended in {status}"
@@ -152,6 +156,8 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
                 source_id, str(error), task_id=task_id,
                 now=datetime.now(timezone.utc)
             )
+        # PENDING/RUNNING/RETRY retain the active task link. A retry may
+        # complete in a later scheduler cycle; never advance its cursor early.
 
 
 def _seconds_until_next_source(scheduler, now=None):
@@ -288,7 +294,11 @@ def run_session():
         scheduler = (
             PublicSourceSchedulerState(
                 scheduler_storage,
-                fencing_context=runner_fencing_context,
+                fencing_context=(
+                    runner_fencing_context
+                    if callable(getattr(scheduler_storage, "fenced_atomic_update", None))
+                    else None
+                ),
             )
             if scheduler_supported else None
         )
