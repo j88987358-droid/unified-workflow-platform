@@ -19,7 +19,7 @@ def _normalize_story_url(value):
     urls = re.findall(r"https?://[^\s\[\]()\\]+", candidate)
     if not urls or len({url.rstrip("/") for url in urls}) != 1:
         return value
-    remainder = re.sub(r"https?://[^\\s\\[\\]()\\\\]+", "", candidate)
+    remainder = re.sub(r"https?://[^\s\[\]()\\]+", "", candidate)
     if re.fullmatch(r"[\[\]()\\]*", remainder) is None:
         return value
     return urls[0]
