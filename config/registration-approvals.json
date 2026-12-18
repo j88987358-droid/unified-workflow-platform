@@ -1,7 +1,6 @@
 {
   "approved_plugin_ids": [],
   "approved_worker_ids": [
-    "hackernews_collector",
-    "reddit_collector"
+    "hackernews_collector"
   ]
 }
