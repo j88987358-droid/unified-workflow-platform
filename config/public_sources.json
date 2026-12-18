@@ -47,7 +47,13 @@
       "incremental_parameter": "since",
       "scope": "broad_search_terms_with_bounded_query_fanout",
       "auth": "github_token_recommended",
-      "notes": "Use conditional requests where supported; paginate within request budget; avoid polling every repository independently."
+      "notes": "Use conditional requests where supported; paginate within request budget; avoid polling every repository independently.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": true,
+        "notes": "Use one broad bounded query or webhook delivery; persist ETag and updated cursor. Do not fan out one request per repository."
+      }
     },
     {
       "id": "stack_exchange",
@@ -59,7 +65,13 @@
       "incremental_parameter": "fromdate",
       "scope": "selected_sites_and_relevant_tags",
       "auth": "optional_api_key",
-      "notes": "Respect API quota, cache/throttle rules and backoff; actual cadence may be lengthened automatically."
+      "notes": "Respect API quota, cache/throttle rules and backoff; actual cadence may be lengthened automatically.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": false,
+        "notes": "One combined bounded site/tag query per 2-minute tick; cache the identical query for at least the provider's 1-minute guidance; honor backoff and quota_remaining."
+      }
     },
     {
       "id": "hacker_news",
@@ -72,7 +84,13 @@
       "scope": "broad_problem_keyword_queries",
       "auth": "public",
       "endpoint": "https://hn.algolia.com/api/v1/search_by_date",
-      "notes": "Replace current Firebase top-stories collector with Algolia search_by_date before enabling this source in collection."
+      "notes": "Replace current Firebase top-stories collector with Algolia search_by_date before enabling this source in collection.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": false,
+        "notes": "One combined query per 1-minute tick; use created_at_i cursor plus a 120-second overlap and source+ID dedupe. Do not issue one request per keyword."
+      }
     },
     {
       "id": "discourse",
@@ -84,7 +102,13 @@
       "incremental_parameter": "instance_cursor_or_created_at",
       "scope": "explicit_public_instance_allowlist",
       "auth": "public",
-      "notes": "No unrestricted instance discovery; respect per-instance throttling and robots/terms."
+      "notes": "No unrestricted instance discovery; respect per-instance throttling and robots/terms.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": "only_if_instance_returns_validator",
+        "notes": "One configured instance/query bundle per 5-minute tick; reuse ETag/Last-Modified if returned; avoid multiple category fan-outs."
+      }
     },
     {
       "id": "devto",
@@ -96,7 +120,13 @@
       "incremental_parameter": "published_timestamp_or_page_cursor",
       "scope": "relevant_tags_and_published_date",
       "auth": "public",
-      "notes": "Use relevant tags and published-date filters; keep page limits bounded."
+      "notes": "Use relevant tags and published-date filters; keep page limits bounded.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": "only_if_endpoint_returns_validator",
+        "notes": "One combined relevant-tag request per 5-minute tick; process newest page only, then advance timestamp cursor."
+      }
     },
     {
       "id": "lemmy",
@@ -108,7 +138,13 @@
       "incremental_parameter": "instance_cursor_or_published_at",
       "scope": "explicit_public_instance_and_community_allowlist",
       "auth": "public",
-      "notes": "Avoid federation-wide crawling; instance capabilities and limits vary."
+      "notes": "Avoid federation-wide crawling; instance capabilities and limits vary.",
+      "request_policy": {
+        "max_requests_per_poll": 1,
+        "max_pages_per_poll": 1,
+        "conditional_get": "only_if_instance_returns_validator",
+        "notes": "One configured instance/community bundle per 5-minute tick; prefer RSS/Atom conditional headers if provided; no federation-wide crawling."
+      }
     },
     {
       "id": "mastodon",
@@ -121,7 +157,30 @@
       "incremental_parameter": "last_status_id",
       "scope": "explicit_public_instance_and_hashtag_allowlist",
       "auth": "instance_dependent",
-      "notes": "Prefer permitted streaming endpoints; polling is fallback only and must respect instance policies."
+      "notes": "Prefer permitted streaming endpoints; polling is fallback only and must respect instance policies.",
+      "request_policy": {
+        "max_requests_per_poll": 0,
+        "max_pages_per_poll": 0,
+        "conditional_get": false,
+        "notes": "Keep one streaming connection per approved instance/hashtag set; do not poll while stream is healthy. On disconnect, reconnect with backoff; use one 60-second polling fallback only when streaming is unavailable."
+      }
     }
-  ]
+  ],
+  "request_efficiency": {
+    "max_concurrent_source_requests": 1,
+    "shared_request_queue": true,
+    "use_conditional_get_only_when_provider_supports_it": true,
+    "reuse_etag_and_last_modified": true,
+    "prefer_webhooks_or_streams_over_polling": true,
+    "use_incremental_cursors": true,
+    "overlap_window_seconds": 120,
+    "deduplicate_before_persist": true,
+    "request_only_required_fields": true,
+    "bounded_pagination": true,
+    "stop_pagination_when_page_is_older_than_cursor": true,
+    "do_not_repeat_identical_query_within_source_interval": true,
+    "honor_retry_after_and_provider_backoff": true,
+    "adaptive_interval_on_throttle": true,
+    "do_not_claim_zero_requests_for_polling": true
+  }
 }
