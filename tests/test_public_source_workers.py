@@ -93,6 +93,8 @@ def test_hackernews_worker_persists_public_stories(monkeypatch):
     assert result["requested"] == 2
     assert result["mode"] == "algolia_search_by_date"
     assert result["next_page"] is None
+    assert result["max_created_at_i"] == 1700000000
+    assert result["request_count"] == 1
     assert ("monitor_item", "hackernews", "101") in worker.repository.storage.data
     worker.shutdown()
     assert fake_session.closed is True
