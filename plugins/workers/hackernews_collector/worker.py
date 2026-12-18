@@ -93,15 +93,22 @@ class HackerNewsCollectorWorker(BaseWorker):
         duplicate_count = 0
         sample_record = None
         max_created_at_i = None
+        non_dict_hit_count = 0
+        missing_object_id_count = 0
+        invalid_object_id_count = 0
         for hit in hits:
-            if not isinstance(hit, dict) or hit.get("story_id") is not None:
-                # search_by_date can include comments; only story records are accepted.
+            if not isinstance(hit, dict):
+                non_dict_hit_count += 1
                 continue
+            # The API request is already constrained with tags=story. Do not
+            # reject valid stories merely because an optional story_id field exists.
             object_id = hit.get("objectID")
             if object_id is None:
+                missing_object_id_count += 1
                 continue
             source_id = str(object_id).split("_", 1)[0]
             if not source_id.isdigit():
+                invalid_object_id_count += 1
                 continue
             created_at_i = hit.get("created_at_i")
             if isinstance(created_at_i, (int, float)):
@@ -145,6 +152,9 @@ class HackerNewsCollectorWorker(BaseWorker):
             "next_page": page + 1 if page + 1 < nb_pages else None,
             "nb_pages": nb_pages,
             "requested": len(hits),
+            "non_dict_hit_count": non_dict_hit_count,
+            "missing_object_id_count": missing_object_id_count,
+            "invalid_object_id_count": invalid_object_id_count,
             "saved": saved,
             "inserted_count": inserted_count,
             "duplicate_count": duplicate_count,
