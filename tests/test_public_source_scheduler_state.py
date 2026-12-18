@@ -126,3 +126,27 @@ def test_not_modified_response_keeps_cursor_and_schedules_next_poll():
     assert state["last_poll_status"] == 304
     assert state["last_request_count"] == 1
     assert state["next_due_at"] == "2026-12-18T12:01:00+00:00"
+
+
+
+def test_source_request_policies_are_bounded_and_avoid_keyword_fanout():
+    import json
+    from pathlib import Path
+
+    config = json.loads(Path("config/public_sources.json").read_text(encoding="utf-8"))
+    policies = {source["id"]: source["request_policy"] for source in config["sources"]}
+
+    assert set(policies) == {
+        "github_issues", "stack_exchange", "hacker_news",
+        "discourse", "devto", "lemmy", "mastodon",
+    }
+    for source_id in (
+        "github_issues", "stack_exchange", "hacker_news",
+        "discourse", "devto", "lemmy",
+    ):
+        assert policies[source_id]["max_requests_per_poll"] == 1
+        assert policies[source_id]["max_pages_per_poll"] == 1
+
+    assert policies["mastodon"]["max_requests_per_poll"] == 0
+    assert "one streaming connection" in policies["mastodon"]["notes"]
+    assert "Do not issue one request per keyword" in policies["hacker_news"]["notes"]
