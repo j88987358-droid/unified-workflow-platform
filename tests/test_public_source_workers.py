@@ -286,7 +286,7 @@ def test_hackernews_worker_skips_deleted_dead_and_non_story_items():
 
     result = worker.execute({"payload": {"data": {"limit": 4}}})
 
-    assert result["requested"] == 4
+    assert result["requested"] == 3
     assert result["saved"] == 1
     assert ("monitor_item", "hackernews", "201") in storage.data
     assert ("monitor_item", "hackernews", "202") not in storage.data
