@@ -41,7 +41,7 @@ def main():
         result = worker.execute({
             "payload": {
                 "data": {
-                    "query": "automation",
+                    "query": "",
                     "limit": 5,
                     "page": 0,
                 }
