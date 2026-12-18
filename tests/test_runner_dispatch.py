@@ -584,3 +584,46 @@ def test_due_source_scheduler_restores_incremental_cursor_with_overlap():
 
     task = task_manager.get_task(scheduled[0][1])
     assert task["payload"]["data"]["after"] == 880
+
+
+def test_successful_hackernews_task_persists_cursor_and_releases_active_task():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {
+        "id": "hacker_news",
+        "worker_id": "hackernews_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"hackernews_collector"}, now=now
+    )
+    task_id = scheduled[0][1]
+
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "source": "hackernews",
+        "saved": 2,
+        "max_created_at_i": 1797600000,
+        "request_count": 1,
+    }})
+
+    _record_source_task_outcomes(scheduler, manager)
+
+    state = scheduler.get("hacker_news")
+    assert state["last_cursor"] == 1797600000
+    assert state["last_task_id"] == task_id
+    assert state["active_task_id"] is None
+    assert state["last_request_count"] == 1
+    assert state["next_due_at"] == "2026-12-18T12:01:00+00:00"
