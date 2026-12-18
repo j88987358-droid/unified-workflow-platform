@@ -1,0 +1,91 @@
+name: Staging Runner Handoff Dispatch Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Internal probe phase; leave as start for a manual test
+        required: false
+        default: start
+        type: choice
+        options:
+          - start
+          - successor
+      probe_id:
+        description: Internal handoff probe identifier
+        required: false
+        default: ""
+        type: string
+      parent_run_id:
+        description: Parent run ID set automatically by the first phase
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: write
+  contents: read
+
+# Use the same single-runner lock as the real runner workflow.
+# The successor dispatch queues behind the first run; it must not overlap it.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  handoff-probe:
+    name: Staging handoff ${{ inputs.phase }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate probe inputs
+        shell: bash
+        env:
+          PHASE: ${{ inputs.phase }}
+          PROBE_ID: ${{ inputs.probe_id }}
+          PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ "$PHASE" == "successor" ]]; then
+            test -n "$PROBE_ID"
+            test -n "$PARENT_RUN_ID"
+            echo "handoff_probe_phase=successor"
+            echo "handoff_probe_id=$PROBE_ID"
+            echo "handoff_probe_parent_run_id=$PARENT_RUN_ID"
+            echo "handoff_probe_successor_started=true"
+          elif [[ "$PHASE" == "start" ]]; then
+            echo "handoff_probe_phase=start"
+            echo "handoff_probe_parent_run_id=$GITHUB_RUN_ID"
+          else
+            echo "::error::Unsupported probe phase"
+            exit 1
+          fi
+
+      - name: Dispatch exactly one successor run
+        if: inputs.phase == 'start'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PROBE_ID: ${{ inputs.probe_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PROBE_ID" ]]; then
+            PROBE_ID="handoff-$GITHUB_RUN_ID"
+          fi
+          echo "handoff_probe_dispatch_requested=true"
+          echo "handoff_probe_id=$PROBE_ID"
+          gh workflow run staging-runner-handoff-probe.yml \
+            --repo "$GH_REPO" \
+            --ref main \
+            -f phase=successor \
+            -f probe_id="$PROBE_ID" \
+            -f parent_run_id="$GITHUB_RUN_ID"
+          echo "handoff_probe_dispatch_accepted=true"
+
+      - name: Confirm successor phase
+        if: inputs.phase == 'successor'
+        run: |
+          echo "handoff_probe_status=SUCCESSOR_STARTED"
+          echo "handoff_probe_validation=PASS"
