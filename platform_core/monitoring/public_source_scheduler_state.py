@@ -1,0 +1,165 @@
+"""Fenced, Google-Sheets-backed state for public-source polling schedules."""
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+
+
+class PublicSourceSchedulerState:
+    """Persist per-source cursors, cadence and retry state.
+
+    Production callers must supply the active global-runner fencing context.
+    Local tests may use an atomic_update-capable in-memory adapter.
+    """
+
+    STORAGE_KEY = "public_source_scheduler:v1"
+    DEFAULT_STATE = {
+        "enabled": True,
+        "last_cursor": None,
+        "last_success_at": None,
+        "next_due_at": None,
+        "last_error": None,
+        "consecutive_failures": 0,
+        "retry_after": None,
+        "updated_at": None,
+    }
+
+    def __init__(self, storage, fencing_context=None, clock=None):
+        if storage is None:
+            raise ValueError("storage is required")
+        self.storage = storage
+        self.fencing_context = fencing_context
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        if fencing_context is not None:
+            if (
+                len(fencing_context) != 2
+                or not fencing_context[0]
+                or type(fencing_context[1]) is not int
+                or fencing_context[1] < 1
+                or not callable(getattr(storage, "fenced_atomic_update", None))
+            ):
+                raise RuntimeError("valid server-enforced runner fencing is required")
+        elif not callable(getattr(storage, "atomic_update", None)):
+            raise RuntimeError("scheduler storage must support atomic updates")
+
+    @staticmethod
+    def _iso(value):
+        if isinstance(value, str):
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        elif isinstance(value, datetime):
+            parsed = value
+        else:
+            raise ValueError("timestamp must be a datetime or ISO-8601 string")
+        if parsed.tzinfo is None:
+            raise ValueError("timestamp must include a timezone")
+        return parsed.astimezone(timezone.utc).isoformat()
+
+    def _mutate(self, updater):
+        if self.fencing_context is not None:
+            owner, token = self.fencing_context
+            return self.storage.fenced_atomic_update(
+                self.STORAGE_KEY, updater, owner, token
+            )
+        return self.storage.atomic_update(self.STORAGE_KEY, updater)
+
+    def get_all(self):
+        value = self.storage.get(self.STORAGE_KEY)
+        return deepcopy(value) if isinstance(value, dict) else {}
+
+    def get(self, source_id):
+        if not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("source_id is required")
+        state = self.get_all().get(source_id)
+        return {**self.DEFAULT_STATE, **(state or {})}
+
+    def register_sources(self, sources):
+        """Register configured sources without overwriting saved cursors/state."""
+        normalized = {}
+        for source in sources:
+            source_id = source.get("id")
+            interval = source.get("target_interval_seconds")
+            if not isinstance(source_id, str) or not source_id.strip():
+                raise ValueError("each source requires a non-empty id")
+            if type(interval) is not int or interval < 1:
+                raise ValueError(f"source {source_id!r} requires a positive interval")
+            normalized[source_id] = {
+                "enabled": bool(source.get("enabled", True)),
+                "target_interval_seconds": interval,
+            }
+
+        def apply(current):
+            state = current if isinstance(current, dict) else {}
+            for source_id, config in normalized.items():
+                previous = state.get(source_id, {})
+                merged = {**self.DEFAULT_STATE, **previous}
+                merged["enabled"] = config["enabled"]
+                merged["target_interval_seconds"] = config["target_interval_seconds"]
+                merged["updated_at"] = self._iso(self.clock())
+                state[source_id] = merged
+            return state
+
+        return self._mutate(apply)
+
+    def due_sources(self, now=None):
+        current = self._iso(now or self.clock())
+        due = []
+        for source_id, state in self.get_all().items():
+            if not state.get("enabled", True):
+                continue
+            next_due = state.get("retry_after") or state.get("next_due_at")
+            if next_due is None or self._iso(next_due) <= current:
+                due.append(source_id)
+        return sorted(due)
+
+    def record_success(self, source_id, cursor=None, now=None):
+        timestamp = self._iso(now or self.clock())
+
+        def apply(current):
+            state = current if isinstance(current, dict) else {}
+            item = {**self.DEFAULT_STATE, **state.get(source_id, {})}
+            interval = item.get("target_interval_seconds")
+            if type(interval) is not int or interval < 1:
+                raise ValueError(f"source {source_id!r} has no valid configured interval")
+            item.update({
+                "last_cursor": cursor if cursor is not None else item.get("last_cursor"),
+                "last_success_at": timestamp,
+                "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
+                "last_error": None,
+                "consecutive_failures": 0,
+                "retry_after": None,
+                "updated_at": timestamp,
+            })
+            state[source_id] = item
+            return state
+
+        return self._mutate(apply)[source_id]
+
+    def record_failure(self, source_id, error, retry_after_seconds=None, now=None,
+                       base_backoff_seconds=30, max_backoff_seconds=1800):
+        if not isinstance(error, str) or not error.strip():
+            raise ValueError("error must be a non-empty string")
+        if type(base_backoff_seconds) is not int or base_backoff_seconds < 1:
+            raise ValueError("base_backoff_seconds must be positive")
+        if type(max_backoff_seconds) is not int or max_backoff_seconds < base_backoff_seconds:
+            raise ValueError("max_backoff_seconds must be >= base_backoff_seconds")
+        if retry_after_seconds is not None and (
+            type(retry_after_seconds) not in (int, float) or retry_after_seconds < 0
+        ):
+            raise ValueError("retry_after_seconds must be non-negative")
+        timestamp = self._iso(now or self.clock())
+
+        def apply(current):
+            state = current if isinstance(current, dict) else {}
+            item = {**self.DEFAULT_STATE, **state.get(source_id, {})}
+            failures = item.get("consecutive_failures", 0) + 1
+            backoff = min(base_backoff_seconds * (2 ** (failures - 1)), max_backoff_seconds)
+            delay = max(backoff, retry_after_seconds or 0)
+            item.update({
+                "last_error": error[:1000],
+                "consecutive_failures": failures,
+                "retry_after": (datetime.fromisoformat(timestamp) + timedelta(seconds=delay)).isoformat(),
+                "updated_at": timestamp,
+            })
+            state[source_id] = item
+            return state
+
+        return self._mutate(apply)[source_id]
