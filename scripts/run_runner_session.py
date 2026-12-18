@@ -111,12 +111,20 @@ def _schedule_due_source_tasks(
         payload_data = {
             "limit": min(int(source.get("max_items_per_poll", 100)), 100),
         }
-        if source_id == "hacker_news":
-            payload_data["query"] = source.get("query", "automation")
-            cursor = state.get("last_cursor")
-            if cursor is not None:
-                overlap = int(source.get("overlap_window_seconds", 120))
+        cursor = state.get("last_cursor")
+        if cursor is not None:
+            overlap = int(source.get("overlap_window_seconds", 120))
+            if source_id == "hacker_news":
                 payload_data["after"] = max(0, int(cursor) - overlap)
+            elif source_id == "github_issues":
+                payload_data["since"] = (
+                    datetime.fromtimestamp(max(0, int(cursor) - overlap), timezone.utc)
+                    .isoformat().replace("+00:00", "Z")
+                )
+            elif source_id == "stack_exchange":
+                payload_data["fromdate"] = max(0, int(cursor) - overlap)
+            else:
+                payload_data["cursor"] = cursor
         task = task_manager.create_task(
             task_type=worker_id,
             payload={"worker_id": worker_id, "data": payload_data},
