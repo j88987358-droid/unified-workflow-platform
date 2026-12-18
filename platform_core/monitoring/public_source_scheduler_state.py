@@ -24,6 +24,8 @@ class PublicSourceSchedulerState:
         "last_modified": None,
         "last_poll_status": None,
         "last_request_count": 0,
+        "active_task_id": None,
+        "last_task_id": None,
         "updated_at": None,
     }
 
@@ -124,9 +126,26 @@ class PublicSourceSchedulerState:
             headers["If-Modified-Since"] = state["last_modified"]
         return headers
 
+    def record_task_scheduled(self, source_id, task_id):
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("task_id is required")
+
+        def apply(current):
+            state = current if isinstance(current, dict) else {}
+            item = {**self.DEFAULT_STATE, **state.get(source_id, {})}
+            active = item.get("active_task_id")
+            if active and active != task_id:
+                raise RuntimeError(f"source {source_id!r} already has an active task")
+            item["active_task_id"] = task_id
+            item["updated_at"] = self._iso(self.clock())
+            state[source_id] = item
+            return state
+
+        return self._mutate(apply)[source_id]
+
     def record_success(
         self, source_id, cursor=None, now=None, etag=None,
-        last_modified=None, status_code=200, request_count=1,
+        last_modified=None, status_code=200, request_count=1, task_id=None,
     ):
         timestamp = self._iso(now or self.clock())
         if type(request_count) is not int or request_count < 0:
@@ -148,6 +167,8 @@ class PublicSourceSchedulerState:
                 "last_modified": last_modified if last_modified is not None else item.get("last_modified"),
                 "last_poll_status": status_code,
                 "last_request_count": request_count,
+                "last_task_id": task_id or item.get("active_task_id") or item.get("last_task_id"),
+                "active_task_id": None,
                 "last_error": None,
                 "consecutive_failures": 0,
                 "retry_after": None,
@@ -159,7 +180,8 @@ class PublicSourceSchedulerState:
         return self._mutate(apply)[source_id]
 
     def record_failure(self, source_id, error, retry_after_seconds=None, now=None,
-                       base_backoff_seconds=30, max_backoff_seconds=1800):
+                       base_backoff_seconds=30, max_backoff_seconds=1800,
+                       task_id=None):
         if not isinstance(error, str) or not error.strip():
             raise ValueError("error must be a non-empty string")
         if type(base_backoff_seconds) is not int or base_backoff_seconds < 1:
@@ -180,6 +202,8 @@ class PublicSourceSchedulerState:
             delay = max(backoff, retry_after_seconds or 0)
             item.update({
                 "last_error": error[:1000],
+                "last_task_id": task_id or item.get("active_task_id") or item.get("last_task_id"),
+                "active_task_id": None,
                 "consecutive_failures": failures,
                 "retry_after": (datetime.fromisoformat(timestamp) + timedelta(seconds=delay)).isoformat(),
                 "updated_at": timestamp,
