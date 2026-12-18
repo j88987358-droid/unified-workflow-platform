@@ -84,7 +84,7 @@
       "scope": "broad_problem_keyword_queries",
       "auth": "public",
       "endpoint": "https://hn.algolia.com/api/v1/search_by_date",
-      "notes": "Replace current Firebase top-stories collector with Algolia search_by_date before enabling this source in collection.",
+      "notes": "Use Algolia search_by_date with one combined query per interval; collect stories only and deduplicate by source ID.",
       "request_policy": {
         "max_requests_per_poll": 1,
         "max_pages_per_poll": 1,
