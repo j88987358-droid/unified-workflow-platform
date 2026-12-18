@@ -51,7 +51,14 @@ def main():
             raise RuntimeError("Expected exactly one Hacker News API request")
         sample = result.get("sample_record")
         if not isinstance(sample, dict):
-            raise RuntimeError("Hacker News returned no story to verify; cursor was not advanced")
+            raise RuntimeError(
+                "Hacker News returned no verifiable story; "
+                f"requested={result.get('requested', 0)} "
+                f"non_dict_hits={result.get('non_dict_hit_count', 0)} "
+                f"missing_object_id={result.get('missing_object_id_count', 0)} "
+                f"invalid_object_id={result.get('invalid_object_id_count', 0)}; "
+                "cursor was not advanced"
+            )
 
         # Re-submit the exact same collected item: the Sheets key source:source_id
         # must report an update (inserted=false), not create a second row.
