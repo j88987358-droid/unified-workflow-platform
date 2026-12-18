@@ -83,7 +83,7 @@ def main():
         print(f"staging_hn_e2e_inserted={result.get('inserted_count', 0)}")
         print("staging_hn_e2e_duplicate_rejected=true")
         print("staging_hn_e2e_cursor_readback=true")
-        print("staging_hn_e2e_hn_api_requests=1")
+        print("staging_hn_e2e_hn_api_request_calls=1")
         print("staging_hn_e2e_storage_target=STAGING")
     finally:
         try:
