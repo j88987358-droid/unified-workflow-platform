@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   registration:
-    name: Read-only Reddit and HN registration check
+    name: Read-only public-source worker registration check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -31,7 +31,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install registration dependencies
-        run: python -m pip install --disable-pip-version-check requests praw
+        run: python -m pip install --disable-pip-version-check requests
 
       - name: Validate staging configuration without printing secrets
         shell: bash
@@ -52,5 +52,5 @@ jobs:
       - name: Compile registration check
         run: python -m py_compile scripts/run_staging_public_source_registration.py
 
-      - name: Register and health-check approved workers (no collection)
+      - name: Register and health-check currently implemented workers (no collection)
         run: python scripts/run_staging_public_source_registration.py
