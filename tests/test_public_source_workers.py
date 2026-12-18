@@ -31,19 +31,21 @@ class FakeHTTPSession:
         self.closed = False
 
     def get(self, url, timeout):
-        if url.endswith("/topstories.json"):
-            return FakeResponse([101, 102])
-        story_id = int(url.rsplit("/", 1)[-1].split(".", 1)[0])
-        return FakeResponse({
-            "id": story_id,
-            "type": "story",
+        from urllib.parse import parse_qs, urlparse
+        params = parse_qs(urlparse(url).query)
+        assert urlparse(url).path.endswith("/search_by_date")
+        assert params["tags"] == ["story"]
+        limit = int(params["hitsPerPage"][0])
+        hits = [{
+            "objectID": str(story_id),
             "title": f"Story {story_id}",
-            "by": "author",
-            "time": 1700000000,
-            "score": 5,
-            "descendants": 2,
+            "author": "author",
+            "created_at_i": 1700000000,
+            "points": 5,
+            "num_comments": 2,
             "url": f"https://example.com/{story_id}",
-        })
+        } for story_id in (101, 102)][:limit]
+        return FakeResponse({"hits": hits, "nbPages": 1, "page": int(params["page"][0])})
 
     def close(self):
         self.closed = True
@@ -89,8 +91,8 @@ def test_hackernews_worker_persists_public_stories(monkeypatch):
     assert result["source"] == "hackernews"
     assert result["saved"] == 2
     assert result["requested"] == 2
-    assert result["markdown_url_inputs"] == 0
-    assert result["normalized_url_outputs"] == 0
+    assert result["mode"] == "algolia_search_by_date"
+    assert result["next_page"] is None
     assert ("monitor_item", "hackernews", "101") in worker.repository.storage.data
     worker.shutdown()
     assert fake_session.closed is True
@@ -230,17 +232,17 @@ def test_hackernews_worker_normalizes_urls_before_shared_storage_upsert(monkeypa
 
     class OneStorySession(FakeHTTPSession):
         def get(self, url, timeout):
-            if url.endswith("/topstories.json"):
-                return FakeResponse([50728302])
             return FakeResponse({
-                "id": 50728302,
-                "type": "story",
-                "title": "Don't Trust People Who Talk Like This",
-                "by": "baud147258",
-                "time": 1796215043,
-                "score": 951,
-                "descendants": 419,
-                "url": markdown_url,
+                "hits": [{
+                    "objectID": "50728302",
+                    "title": "Don't Trust People Who Talk Like This",
+                    "author": "baud147258",
+                    "created_at_i": 1796215043,
+                    "points": 951,
+                    "num_comments": 419,
+                    "url": markdown_url,
+                }],
+                "nbPages": 1,
             })
 
     storage = CaptureStorage()
@@ -250,13 +252,9 @@ def test_hackernews_worker_normalizes_urls_before_shared_storage_upsert(monkeypa
 
     result = worker.execute({"payload": {"data": {"limit": 1}}})
 
-    assert result == {
-        "source": "hackernews",
-        "saved": 1,
-        "requested": 1,
-        "markdown_url_inputs": 1,
-        "normalized_url_outputs": 1,
-    }
+    assert result["source"] == "hackernews"
+    assert result["saved"] == 1
+    assert result["mode"] == "algolia_search_by_date"
     assert len(storage.records) == 1
     assert storage.records[0]["url"] == expected_url
     assert storage.records[0]["raw_payload"]["url"] == expected_url
@@ -271,28 +269,15 @@ def test_hackernews_worker_skips_deleted_dead_and_non_story_items():
 
     class MixedItemsSession(FakeHTTPSession):
         def get(self, url, timeout):
-            if url.endswith("/topstories.json"):
-                return FakeResponse([201, 202, 203, 204])
-            story_id = int(url.rsplit("/", 1)[-1].split(".", 1)[0])
-            items = {
-                201: {
-                    "id": 201, "type": "story", "title": "Available",
-                    "by": "writer", "time": 1700000000, "score": 7,
-                    "descendants": 1,
-                },
-                202: {
-                    "id": 202, "type": "story", "title": "Deleted",
-                    "deleted": True,
-                },
-                203: {
-                    "id": 203, "type": "story", "title": "Dead",
-                    "dead": True,
-                },
-                204: {
-                    "id": 204, "type": "comment", "text": "Not a story",
-                },
-            }
-            return FakeResponse(items[story_id])
+            return FakeResponse({
+                "hits": [
+                    {"objectID": "201", "title": "Available", "author": "writer",
+                     "created_at_i": 1700000000, "points": 7, "num_comments": 1},
+                    {"objectID": "204_999", "story_id": 204, "comment_text": "Comment"},
+                    {"objectID": "invalid", "title": "Malformed"},
+                ],
+                "nbPages": 1,
+            })
 
     storage = InMemoryStorage()
     worker = module.HackerNewsCollectorWorker()
@@ -317,12 +302,17 @@ def test_hackernews_worker_uses_item_page_when_story_has_no_external_url():
 
     class NoUrlSession(FakeHTTPSession):
         def get(self, url, timeout):
-            if url.endswith("/topstories.json"):
-                return FakeResponse([301])
             return FakeResponse({
-                "id": 301, "type": "story", "title": "Ask HN",
-                "by": "writer", "time": 1700000000, "score": 3,
-                "descendants": 0, "url": None,
+                "hits": [{
+                    "objectID": "301",
+                    "title": "Ask HN",
+                    "author": "writer",
+                    "created_at_i": 1700000000,
+                    "points": 3,
+                    "num_comments": 0,
+                    "url": None,
+                }],
+                "nbPages": 1,
             })
 
     storage = InMemoryStorage()
