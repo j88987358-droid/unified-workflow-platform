@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from uuid import uuid4
 
 from platform_core.execution.runner_lease_manager import RunnerLeaseManager
@@ -16,6 +17,68 @@ def log(event, **fields):
     print(json.dumps({"event": event, **fields}, sort_keys=True))
 
 
+
+def validate_runner_lease_expiry(storage, namespace):
+    """Prove an abandoned runner lease expires and a successor gets a higher fence."""
+    old_owner = f"staging-expired-owner-{uuid4().hex}"
+    new_owner = f"staging-expiry-successor-{uuid4().hex}"
+    probe_key = f"{namespace}:lease-expiry-probe"
+    old_lease = storage.runner_lease_acquire(old_owner, lease_seconds=30)
+    if old_lease.get("acquired") is not True or old_lease.get("owner") != old_owner:
+        raise RuntimeError("Could not acquire isolated staging lease-expiry probe")
+    old_token = old_lease.get("fencing_token")
+    if type(old_token) is not int or old_token < 1:
+        raise RuntimeError("Expired lease probe returned an invalid fencing token")
+
+    # Deliberately do not start a heartbeat: model a runner process that has
+    # disappeared. The Apps Script backend must reject it after expiry.
+    time.sleep(31)
+    old_check = storage.runner_lease_check(old_owner, old_token)
+    if old_check.get("valid") is not False:
+        raise RuntimeError("Abandoned runner lease remained valid after expiry")
+
+    successor = storage.runner_lease_acquire(new_owner, lease_seconds=30)
+    if successor.get("acquired") is not True or successor.get("owner") != new_owner:
+        raise RuntimeError("Successor could not acquire the expired global runner lease")
+    new_token = successor.get("fencing_token")
+    if type(new_token) is not int or new_token <= old_token:
+        raise RuntimeError("Successor fencing token did not advance after lease expiry")
+
+    try:
+        stale_write_rejected = False
+        try:
+            storage.fenced_atomic_update(
+                probe_key, lambda current: {"owner": old_owner},
+                old_owner, old_token,
+            )
+        except RuntimeError:
+            stale_write_rejected = True
+        if not stale_write_rejected:
+            raise RuntimeError("Expired runner was able to write with its stale fencing token")
+
+        storage.fenced_atomic_update(
+            probe_key, lambda current: {"owner": new_owner},
+            new_owner, new_token,
+        )
+        saved = storage.get(probe_key)
+        if saved != {"owner": new_owner}:
+            raise RuntimeError("Successor fenced write did not persist")
+        log(
+            "staging_runner_lease_expiry_recovery_passed",
+            old_lease_expired=True,
+            successor_acquired=True,
+            old_fencing_token=old_token,
+            new_fencing_token=new_token,
+            stale_write_rejected=stale_write_rejected,
+            successor_write_persisted=True,
+        )
+    finally:
+        storage.delete(probe_key)
+        release = storage.runner_lease_release(new_owner, new_token)
+        if release.get("released") is not True:
+            raise RuntimeError("Could not release staging lease-expiry successor lease")
+
+
 def main():
     storage = AppsScriptStorage(
         url=os.environ["STAGING_APPS_SCRIPT_URL"],
@@ -23,6 +86,8 @@ def main():
     )
     if not storage.health_check():
         raise RuntimeError("Staging Apps Script health check failed")
+
+    validate_runner_lease_expiry(storage, f"uwp:staging:expiry:{uuid4().hex}")
 
     validation_id = uuid4().hex
     owner_a = f"staging-fence-a-{validation_id}"
