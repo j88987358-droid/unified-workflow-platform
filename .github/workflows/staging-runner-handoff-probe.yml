@@ -61,7 +61,7 @@ jobs:
         if: startsWith(inputs.phase, 'storage-')
         env:
           UWP_HANDOFF_PHASE: ${{ inputs.phase == 'storage-start' && 'start' || 'successor' }}
-          UWP_HANDOFF_PROBE_ID: ${{ inputs.probe_id }}
+          UWP_HANDOFF_PROBE_ID: ${{ inputs.probe_id || format('handoff-{0}', github.run_id) }}
           UWP_HANDOFF_PARENT_RUN_ID: ${{ inputs.parent_run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           STAGING_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
@@ -74,7 +74,7 @@ jobs:
         shell: bash
         env:
           PHASE: ${{ inputs.phase }}
-          PROBE_ID: ${{ inputs.probe_id }}
+          PROBE_ID: ${{ inputs.probe_id || format('handoff-{0}', github.run_id) }}
           PARENT_RUN_ID: ${{ inputs.parent_run_id }}
         run: |
           set -euo pipefail
