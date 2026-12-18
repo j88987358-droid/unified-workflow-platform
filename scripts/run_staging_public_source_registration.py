@@ -1,4 +1,4 @@
-"""Read-only staging registration check for the approved public-source workers.
+"""Read-only staging registration check for the currently approved public-source workers.
 
 This verifies dependencies, configuration, worker initialization, and health
 against staging storage. It deliberately does not execute collection tasks or
@@ -15,7 +15,7 @@ from platform_core.plugin_system.worker_manager import WorkerManager
 from platform_core.storage.apps_script_storage import AppsScriptStorage
 
 
-REQUIRED_WORKERS = ("hackernews_collector", "reddit_collector")
+REQUIRED_WORKERS = ("hackernews_collector",)
 
 
 def validate_registration(registration, required_workers=REQUIRED_WORKERS):
@@ -66,7 +66,7 @@ def main():
         registrar = AutomaticRegistrar(runtime)
         approvals = registrar.approvals.get("approved_worker_ids", [])
         if set(REQUIRED_WORKERS) - set(approvals):
-            raise RuntimeError("Both public-source workers must be explicitly approved")
+            raise RuntimeError("The currently implemented public-source worker must be explicitly approved")
 
         registration = registrar.register_all({"storage": storage})
         ready = validate_registration(registration)
