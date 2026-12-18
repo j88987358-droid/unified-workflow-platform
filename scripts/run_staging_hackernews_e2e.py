@@ -15,9 +15,9 @@ def main():
     token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
     if not url or not token:
         raise RuntimeError("Staging Apps Script secrets are required")
-    if not re.match(r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$", url):
+    if not re.match(r"^https://script\.google\.com/macros/(?:s/[^/]+|u/\d+/s/[^/]+)/exec$", url):
         raise RuntimeError("Refusing to use a non-standard Apps Script deployment URL")
-    if os.environ.get("GITHUB_REF") != "refs/heads/work/p1-global-fencing-enforcement":
+    if os.environ.get("UWP_SOURCE_REF") != "refs/heads/work/p1-global-fencing-enforcement":
         raise RuntimeError("This staging check must run from the approved feature branch")
 
     run_id = os.environ.get("GITHUB_RUN_ID", "manual")
