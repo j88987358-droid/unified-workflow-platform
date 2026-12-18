@@ -1,6 +1,8 @@
-"""Collect public Hacker News stories using the official Firebase API."""
+"""Collect public Hacker News stories through Algolia's date-ordered search API."""
 import os
 import re
+from urllib.parse import urlencode
+
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -13,24 +15,20 @@ def _normalize_story_url(value):
     """Extract one URL from repeated Markdown wrappers without altering real link labels."""
     if not isinstance(value, str):
         return value
-
     candidate = value.strip()
-    # Treat brackets, parentheses, and backslashes as wrapper syntax, not URL characters.
-    urls = re.findall(r"https?://[^\s\[\]()\\]+", candidate)
-    if not urls:
+    urls = re.findall(r"https?://[^\\s\\[\\]()\\\\]+", candidate)
+    if not urls or len({url.rstrip("/") for url in urls}) != 1:
         return value
-    if len({url.rstrip("/") for url in urls}) != 1:
-        return value
-
-    remainder = re.sub(r"https?://[^\s\[\]()\\]+", "", candidate)
-    if re.fullmatch(r"[\[\]()\\]*", remainder) is None:
+    remainder = re.sub(r"https?://[^\\s\\[\\]()\\\\]+", "", candidate)
+    if re.fullmatch(r"[\\[\\]()\\\\]*", remainder) is None:
         return value
     return urls[0]
 
+
 class HackerNewsCollectorWorker(BaseWorker):
-    name = "Hacker News Public Story Collector"
-    version = "1.0.0"
-    API_ROOT = "https://hacker-news.firebaseio.com/v0"
+    name = "Hacker News Algolia Search Collector"
+    version = "2.0.0"
+    SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
 
     def __init__(self):
         self.repository = None
@@ -63,51 +61,75 @@ class HackerNewsCollectorWorker(BaseWorker):
     def execute(self, task):
         if self.repository is None or self.session is None:
             raise RuntimeError("Hacker News collector is not initialized")
+
         data = task.get("payload", {}).get("data", {})
         limit = max(1, min(int(data.get("limit", self.limit)), 100))
-        response = self.session.get(f"{self.API_ROOT}/topstories.json", timeout=(10, 30))
+        query = str(data.get("query") or "automation").strip()
+        if not query:
+            raise ValueError("Hacker News search query must not be empty")
+        page = max(0, int(data.get("page", 0)))
+        params = {
+            "query": query,
+            "tags": "story",
+            "hitsPerPage": limit,
+            "page": page,
+        }
+        after = data.get("after")
+        if after is not None:
+            params["numericFilters"] = f"created_at_i>{max(0, int(after))}"
+
+        response = self.session.get(
+            f"{self.SEARCH_URL}?{urlencode(params)}",
+            timeout=(10, 30),
+        )
         response.raise_for_status()
-        story_ids = response.json()[:limit]
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
+            raise RuntimeError("Hacker News Algolia response is missing the hits array")
+
+        hits = payload["hits"]
         saved = 0
-        markdown_url_inputs = 0
-        normalized_url_outputs = 0
-        for story_id in story_ids:
-            item_response = self.session.get(
-                f"{self.API_ROOT}/item/{int(story_id)}.json",
-                timeout=(10, 30),
-            )
-            item_response.raise_for_status()
-            item = item_response.json()
-            if not isinstance(item, dict) or item.get("type") != "story" or item.get("deleted") or item.get("dead"):
+        for hit in hits:
+            if not isinstance(hit, dict) or hit.get("story_id") is not None:
+                # search_by_date can include comments; only story records are accepted.
                 continue
-            raw_payload = dict(item)
-            original_url = item.get("url")
-            if isinstance(original_url, str) and original_url.lstrip().startswith("[") and "](" in original_url:
-                markdown_url_inputs += 1
+            object_id = hit.get("objectID")
+            if object_id is None:
+                continue
+            source_id = str(object_id).split("_", 1)[0]
+            if not source_id.isdigit():
+                continue
+            title = hit.get("title") or ""
+            original_url = hit.get("url") or hit.get("story_url")
             normalized_url = _normalize_story_url(original_url)
-            if isinstance(original_url, str) and normalized_url != original_url:
-                normalized_url_outputs += 1
+            story_url = normalized_url or f"https://news.ycombinator.com/item?id={source_id}"
+            raw_payload = dict(hit)
             if normalized_url:
                 raw_payload["url"] = normalized_url
             self.repository.save_item({
                 "source": "hackernews",
-                "source_id": str(item["id"]),
-                "title": str(item.get("title") or ""),
-                "content": str(item.get("text") or ""),
-                "author": item.get("by"),
-                "url": normalized_url or f"https://news.ycombinator.com/item?id={item['id']}",
-                "published_at": item.get("time"),
-                "score": item.get("score"),
-                "num_comments": item.get("descendants"),
+                "source_id": source_id,
+                "title": str(title),
+                "content": str(hit.get("story_text") or ""),
+                "author": hit.get("author"),
+                "url": story_url,
+                "published_at": hit.get("created_at_i"),
+                "score": hit.get("points"),
+                "num_comments": hit.get("num_comments"),
                 "raw_payload": raw_payload,
             })
             saved += 1
+
+        nb_pages = max(0, int(payload.get("nbPages", 0)))
         return {
             "source": "hackernews",
+            "mode": "algolia_search_by_date",
+            "query": query,
+            "page": page,
+            "next_page": page + 1 if page + 1 < nb_pages else None,
+            "nb_pages": nb_pages,
+            "requested": len(hits),
             "saved": saved,
-            "requested": len(story_ids),
-            "markdown_url_inputs": markdown_url_inputs,
-            "normalized_url_outputs": normalized_url_outputs,
         }
 
     def health_check(self):
