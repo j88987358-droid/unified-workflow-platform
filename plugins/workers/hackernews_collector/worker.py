@@ -89,6 +89,7 @@ class HackerNewsCollectorWorker(BaseWorker):
 
         hits = payload["hits"]
         saved = 0
+        max_created_at_i = None
         for hit in hits:
             if not isinstance(hit, dict) or hit.get("story_id") is not None:
                 # search_by_date can include comments; only story records are accepted.
@@ -99,6 +100,9 @@ class HackerNewsCollectorWorker(BaseWorker):
             source_id = str(object_id).split("_", 1)[0]
             if not source_id.isdigit():
                 continue
+            created_at_i = hit.get("created_at_i")
+            if isinstance(created_at_i, (int, float)):
+                max_created_at_i = max(max_created_at_i or 0, int(created_at_i))
             title = hit.get("title") or ""
             original_url = hit.get("url") or hit.get("story_url")
             normalized_url = _normalize_story_url(original_url)
@@ -130,6 +134,8 @@ class HackerNewsCollectorWorker(BaseWorker):
             "nb_pages": nb_pages,
             "requested": len(hits),
             "saved": saved,
+            "max_created_at_i": max_created_at_i,
+            "request_count": 1,
         }
 
     def health_check(self):
