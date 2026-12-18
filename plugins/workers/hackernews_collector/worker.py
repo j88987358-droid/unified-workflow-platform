@@ -65,16 +65,15 @@ class HackerNewsCollectorWorker(BaseWorker):
 
         data = task.get("payload", {}).get("data", {})
         limit = max(1, min(int(data.get("limit", self.limit)), 100))
-        query = str(data.get("query") or "automation").strip()
-        if not query:
-            raise ValueError("Hacker News search query must not be empty")
+        query = str(data.get("query", "automation") or "").strip()
         page = max(0, int(data.get("page", 0)))
         params = {
-            "query": query,
             "tags": "story",
             "hitsPerPage": limit,
             "page": page,
         }
+        if query:
+            params["query"] = query
         after = data.get("after")
         if after is not None:
             params["numericFilters"] = f"created_at_i>{max(0, int(after))}"
