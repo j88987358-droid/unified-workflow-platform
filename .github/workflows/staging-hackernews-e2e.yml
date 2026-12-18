@@ -19,7 +19,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}
       GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
       GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
-      GITHUB_REF: ${{ github.ref }}
+      GITHUB_REF: refs/heads/work/p1-global-fencing-enforcement
       GITHUB_RUN_ID: ${{ github.run_id }}
       GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
     steps:
