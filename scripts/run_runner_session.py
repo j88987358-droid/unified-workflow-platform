@@ -1,13 +1,16 @@
 """Run one bounded platform session and request a successor when work remains."""
+import json
 import os
 import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from platform_core.runtime import ArchitectureRuntime
 from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
+from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
 
 
 def _pending_work(task_manager, lease_storage=None):
@@ -78,23 +81,94 @@ def _dispatch_successor(run=subprocess.run, sleep=time.sleep, max_attempts=3):
     )
 
 
-def _ensure_collector_tasks(task_manager, registered_worker_ids):
-    """Create at most one hourly collection task per approved worker."""
-    bucket = datetime.now(timezone.utc).strftime("%Y%m%d%H")
-    collection_run_key = os.environ.get("UWP_COLLECTION_RUN_KEY", "").strip()
-    if collection_run_key and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", collection_run_key):
-        raise ValueError("UWP_COLLECTION_RUN_KEY must contain 1-64 letters, digits, underscores, or hyphens")
-    run_suffix = f":manual:{collection_run_key}" if collection_run_key else ""
+def _load_public_source_config():
+    path = Path("config/public_sources.json")
+    with path.open("r", encoding="utf-8") as handle:
+        config = json.load(handle)
+    if not isinstance(config.get("sources"), list):
+        raise RuntimeError("public source configuration is missing sources")
+    return config
+
+
+def _schedule_due_source_tasks(
+    scheduler, task_manager, sources, registered_worker_ids, now=None
+):
+    """Queue at most one bounded task for each source that is due."""
+    current = now or datetime.now(timezone.utc)
+    minute_bucket = current.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
+    due_ids = set(scheduler.due_sources(current))
     created = []
-    for worker_id in sorted(registered_worker_ids):
+    for source in sources:
+        source_id = source["id"]
+        worker_id = source.get("worker_id")
+        if source_id not in due_ids or worker_id not in registered_worker_ids:
+            continue
+        state = scheduler.get(source_id)
+        payload_data = {
+            "limit": min(int(source.get("max_items_per_poll", 100)), 100),
+        }
+        if source_id == "hacker_news":
+            payload_data["query"] = source.get("query", "automation")
+            cursor = state.get("last_cursor")
+            if cursor is not None:
+                overlap = int(source.get("overlap_window_seconds", 120))
+                payload_data["after"] = max(0, int(cursor) - overlap)
         task = task_manager.create_task(
             task_type=worker_id,
-            payload={"worker_id": worker_id, "data": {"limit": 30}},
+            payload={"worker_id": worker_id, "data": payload_data},
             priority=5,
-            idempotency_key=f"scheduled-collector:{worker_id}:{bucket}{run_suffix}",
+            idempotency_key=f"public-source:{source_id}:{minute_bucket}",
         )
-        created.append(task["task_id"])
+        created.append((source_id, task["task_id"]))
     return created
+
+
+def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks):
+    """Advance cursors only after durable task success; retain them on failure."""
+    for source_id, task_id in scheduled_tasks:
+        task = task_manager.get_task(task_id)
+        if not task:
+            continue
+        status = task.get("status")
+        if status == "SUCCESS":
+            result = task.get("result") or {}
+            scheduler.record_success(
+                source_id,
+                cursor=result.get("max_created_at_i"),
+                request_count=int(result.get("request_count", 1)),
+                now=datetime.now(timezone.utc),
+            )
+        elif status in {"RETRY", "FAILED", "DEAD_LETTER"}:
+            history = task.get("history") or []
+            details = history[-1].get("details") if history else {}
+            error = (details or {}).get("error") or f"collector task ended in {status}"
+            scheduler.record_failure(
+                source_id, str(error), now=datetime.now(timezone.utc)
+            )
+
+
+def _seconds_until_next_source(scheduler, now=None):
+    current = now or datetime.now(timezone.utc)
+    current = current.astimezone(timezone.utc)
+    states = scheduler.get_all().values()
+    deadlines = []
+    for state in states:
+        if not state.get("enabled", True):
+            continue
+        due_at = state.get("retry_after") or state.get("next_due_at")
+        if due_at:
+            parsed = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+            deadlines.append(parsed.astimezone(timezone.utc))
+        else:
+            return 0
+    if not deadlines:
+        return 60
+    return max(0, int((min(deadlines) - current).total_seconds()))
+
+
+def _ensure_collector_tasks(task_manager, registered_worker_ids):
+    """Deprecated hourly seeding is intentionally disabled for source polling."""
+    return []
 
 
 def _require_approved_workers_registered(expected_worker_ids, registration):
@@ -183,11 +257,28 @@ def run_session():
             registration,
         )
 
-        # Seed an hourly collection task for every approved and successfully
-        # registered worker. Idempotency prevents duplicate tasks on retries.
-        created_task_ids = _ensure_collector_tasks(
-            runtime.task_manager,
-            registration["workers"].keys(),
+        source_config = _load_public_source_config()
+        runner_fencing_context = runtime.runner_lease_manager.fencing_context()
+        scheduler = PublicSourceSchedulerState(
+            runtime.task_storage,
+            fencing_context=runner_fencing_context,
+        )
+        active_sources = [
+            source for source in source_config["sources"]
+            if source.get("worker_id") in registration["workers"]
+        ]
+        scheduler.register_sources(active_sources)
+        configured_worker_ids = {
+            source.get("worker_id") for source in source_config["sources"]
+        }
+        unavailable_workers = sorted(
+            worker_id for worker_id in configured_worker_ids
+            if worker_id not in registration["workers"]
+        )
+        print(
+            "runner_scheduler_enabled_sources="
+            f"{sorted(source['id'] for source in active_sources)} "
+            f"not_yet_registered_workers={unavailable_workers}"
         )
         print(
             f"runner_registration plugins={registration['plugin_count']} "
@@ -196,19 +287,34 @@ def run_session():
         )
         print(
             f"runner_worker_ids={sorted(registration['workers'].keys())} "
-            f"collector_tasks_seeded={len(created_task_ids)}"
+            f"collector_tasks_seeded=scheduled_by_due_time"
         )
         print(f"runner_task_status_before={_task_status_counts(runtime.task_manager)}")
 
         while True:
-            pending_before = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
-            if pending_before and registration["worker_count"] == 0:
-                raise RuntimeError(
-                    "Persistent tasks exist but no approved worker is registered."
+            if runtime.session_manager.should_handoff(runtime.runner_lease_manager.owner):
+                # Keep the successor chain alive even when the queue is empty:
+                # the next runner resumes the persisted source schedule.
+                successor_needed = True
+                break
+
+            scheduled_tasks = _schedule_due_source_tasks(
+                scheduler,
+                runtime.task_manager,
+                active_sources,
+                set(registration["workers"].keys()),
+            )
+            if scheduled_tasks:
+                print(
+                    "runner_source_tasks_scheduled="
+                    f"{[(source_id, task_id) for source_id, task_id in scheduled_tasks]}"
                 )
 
             result = runtime.run_once()
             _log_execution_summary(result)
+            _record_source_task_outcomes(
+                scheduler, runtime.task_manager, scheduled_tasks
+            )
             print(f"runner_task_status_after={_task_status_counts(runtime.task_manager)}")
             checkpoint_state = runtime.session_manager.get_state()
             checkpoint = checkpoint_state.get("checkpoint") or {}
@@ -217,23 +323,29 @@ def run_session():
                 f"checkpoint_updated_at={checkpoint_state.get('updated_at')}"
             )
             if result.get("handoff_required"):
-                successor_needed = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
+                successor_needed = True
                 break
 
-            pending_after = _pending_work(runtime.task_manager, getattr(runtime, "lease_storage", None))
-            if not pending_after:
-                break
+            pending_after = _pending_work(
+                runtime.task_manager, getattr(runtime, "lease_storage", None)
+            )
+            if pending_after:
+                execution = result.get("execution_results") or {}
+                pending_results = execution.get("pending_results", [])
+                retry_results = execution.get("retry_results", [])
+                if (
+                    not pending_results and not retry_results
+                ) or (
+                    pending_results
+                    and all(item.get("status") == "LEASE_UNAVAILABLE" for item in pending_results)
+                ):
+                    time.sleep(15)
+                continue
 
-            execution = result.get("execution_results") or {}
-            pending_results = execution.get("pending_results", [])
-            retry_results = execution.get("retry_results", [])
-            if (
-                not pending_results and not retry_results
-            ) or (
-                pending_results
-                and all(item.get("status") == "LEASE_UNAVAILABLE" for item in pending_results)
-            ):
-                time.sleep(15)
+            wait_seconds = _seconds_until_next_source(scheduler)
+            # Short sleeps let the session handoff deadline and lease state
+            # be checked frequently without issuing any source API request.
+            time.sleep(max(1, min(wait_seconds or 1, 15)))
 
     finally:
         # Preserve the original startup/execution exception if cleanup also
