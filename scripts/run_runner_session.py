@@ -179,27 +179,76 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
             result = task.get("result") or {}
             if result.get("not_modified") is True:
                 scheduler.record_not_modified(source_id, now=current_time)
-            elif source_id == "github_issues" and (
-                result.get("incomplete_results") is True
-                or result.get("scan_complete") is False
-            ):
+            elif source_id == "github_issues":
                 page = int(result.get("page") or 1)
                 scan_since = result.get("scan_since")
                 scan_until = result.get("scan_until")
-                if page >= 10:
-                    scheduler.record_failure(
-                        source_id,
-                        "GitHub Search page ceiling reached; time-window partition required",
-                        task_id=task_id,
+                max_seen = max(
+                    int(state.get("github_search_max_updated_at") or 0),
+                    int(result.get("max_updated_at_epoch") or 0),
+                ) or None
+                pending = list(state.get("github_search_pending_windows") or [])
+                current_window = {"since": scan_since, "until": scan_until}
+                if pending and pending[0] == current_window:
+                    pending.pop(0)
+
+                total = int(result.get("total_count") or 0)
+                limit = max(1, int(result.get("requested") or 1))
+                needs_more = (
+                    result.get("incomplete_results") is True
+                    or result.get("scan_complete") is False
+                )
+                if needs_more and page >= 10:
+                    start = datetime.fromisoformat(scan_since.replace("Z", "+00:00"))
+                    end = datetime.fromisoformat(scan_until.replace("Z", "+00:00"))
+                    span = (end - start).total_seconds()
+                    if span <= 2:
+                        scheduler.record_failure(
+                            source_id,
+                            "GitHub Search window is too narrow to split safely",
+                            task_id=task_id,
+                            now=current_time,
+                        )
+                    else:
+                        midpoint = start + (end - start) / 2
+                        left = {
+                            "since": start.isoformat().replace("+00:00", "Z"),
+                            "until": midpoint.isoformat().replace("+00:00", "Z"),
+                        }
+                        right = {
+                            "since": midpoint.isoformat().replace("+00:00", "Z"),
+                            "until": end.isoformat().replace("+00:00", "Z"),
+                        }
+                        pending = [left, right] + pending
+                        scheduler.record_pagination_progress(
+                            source_id, 1, left["since"], left["until"],
+                            max_updated_at_epoch=max_seen,
+                            pending_windows=pending, task_id=task_id,
+                            now=current_time,
+                        )
+                elif needs_more:
+                    scheduler.record_pagination_progress(
+                        source_id, page + 1, scan_since, scan_until,
+                        max_updated_at_epoch=max_seen,
+                        pending_windows=[current_window] + pending,
+                        task_id=task_id, now=current_time,
+                    )
+                elif pending:
+                    next_window = pending[0]
+                    scheduler.record_pagination_progress(
+                        source_id, 1, next_window["since"], next_window["until"],
+                        max_updated_at_epoch=max_seen,
+                        pending_windows=pending, task_id=task_id,
                         now=current_time,
                     )
                 else:
-                    scheduler.record_pagination_progress(
+                    scheduler.record_success(
                         source_id,
-                        next_page=page + 1,
-                        scan_since=scan_since,
-                        scan_until=scan_until,
-                        max_updated_at_epoch=result.get("max_updated_at_epoch"),
+                        cursor=max_seen,
+                        etag=result.get("etag"),
+                        last_modified=result.get("last_modified"),
+                        status_code=int(result.get("status_code", 200)),
+                        request_count=int(result.get("request_count", 1)),
                         task_id=task_id,
                         now=current_time,
                     )
