@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - work/github-issues-worker-p1
+      - work/github-issues-pagination-fix
     paths:
       - "**.py"
       - "apps_script/**"
