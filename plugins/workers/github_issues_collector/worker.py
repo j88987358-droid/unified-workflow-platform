@@ -85,7 +85,7 @@ class GitHubIssuesCollectorWorker(BaseWorker):
         # GitHub's issue-search updated qualifier is date-granular. Keep the
         # scheduler's overlap window and rely on source+ID upsert for duplicates.
         since = _parse_timestamp(data.get("since"))
-        query_parts = [query, "is:issue", "is:public"]
+        query_parts = [query, "is:issue"]
         if since is not None:
             query_parts.append(f"updated:>={since.date().isoformat()}")
         search_query = " ".join(query_parts)
