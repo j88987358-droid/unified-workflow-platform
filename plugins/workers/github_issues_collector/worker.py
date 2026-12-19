@@ -95,7 +95,6 @@ class GitHubIssuesCollectorWorker(BaseWorker):
             "order": "desc",
             "per_page": limit,
             "page": 1,
-            "advanced_search": "true",
         }
         headers = data.get("request_headers")
         if not isinstance(headers, dict):
