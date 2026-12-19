@@ -28,6 +28,8 @@ class PublicSourceSchedulerState:
         "last_task_id": None,
         "github_search_page": 1,
         "github_search_since": None,
+        "github_search_until": None,
+        "github_search_max_updated_at": None,
         "updated_at": None,
     }
 
@@ -163,6 +165,10 @@ class PublicSourceSchedulerState:
                 raise ValueError(f"source {source_id!r} has no valid configured interval")
             item.update({
                 "last_cursor": cursor if cursor is not None else item.get("last_cursor"),
+                "github_search_page": 1,
+                "github_search_since": None,
+                "github_search_until": None,
+                "github_search_max_updated_at": None,
                 "last_success_at": timestamp,
                 "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
                 "etag": etag if etag is not None else item.get("etag"),
@@ -194,6 +200,10 @@ class PublicSourceSchedulerState:
             type(retry_after_seconds) not in (int, float) or retry_after_seconds < 0
         ):
             raise ValueError("retry_after_seconds must be non-negative")
+        if not isinstance(scan_until, str) or not scan_until:
+            raise ValueError("scan_until is required")
+        if max_updated_at_epoch is not None and (type(max_updated_at_epoch) is not int or max_updated_at_epoch < 0):
+            raise ValueError("max_updated_at_epoch must be a non-negative integer")
         timestamp = self._iso(now or self.clock())
 
         def apply(current):
@@ -216,7 +226,7 @@ class PublicSourceSchedulerState:
         return self._mutate(apply)[source_id]
 
 
-    def record_pagination_progress(self, source_id, next_page, scan_since, now=None):
+    def record_pagination_progress(self, source_id, next_page, scan_since, scan_until, max_updated_at_epoch=None, now=None):
         """Persist a bounded GitHub Search continuation without advancing its cursor."""
         if type(next_page) is not int or next_page < 2 or next_page > 10:
             raise ValueError("next_page must be between 2 and 10")
@@ -233,6 +243,8 @@ class PublicSourceSchedulerState:
             item.update({
                 "github_search_page": next_page,
                 "github_search_since": scan_since,
+                "github_search_until": scan_until,
+                "github_search_max_updated_at": max(item.get("github_search_max_updated_at") or 0, max_updated_at_epoch or 0) or None,
                 "last_success_at": timestamp,
                 "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
                 "last_poll_status": 200,
