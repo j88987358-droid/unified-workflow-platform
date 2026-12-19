@@ -120,36 +120,37 @@ def _schedule_due_source_tasks(
             )
             payload_data["request_headers"] = scheduler.request_headers(source_id)
             payload_data["page"] = int(state.get("github_search_page") or 1)
-            if payload_data["page"] > 1:
+            if payload_data["page"] > 1 or state.get("github_search_since"):
                 payload_data["since"] = state.get("github_search_since")
                 payload_data["scan_until"] = state.get("github_search_until")
             else:
-                cursor_value = state.get("last_cursor")
-                overlap = int(source.get("overlap_window_seconds", 120))
-                start_epoch = (
-                    max(0, int(cursor_value) - overlap)
-                    if cursor_value is not None
-                    else max(0, int(current.timestamp()) - 30 * 86400)
-                )
-                payload_data["since"] = datetime.fromtimestamp(
-                    start_epoch, timezone.utc
-                ).isoformat().replace("+00:00", "Z")
-                payload_data["scan_until"] = current.astimezone(
-                    timezone.utc
-                ).isoformat().replace("+00:00", "Z")
+                pending_windows = state.get("github_search_pending_windows") or []
+                if pending_windows:
+                    active_window = pending_windows[0]
+                    payload_data["since"] = active_window["since"]
+                    payload_data["scan_until"] = active_window["until"]
+                else:
+                    cursor_value = state.get("last_cursor")
+                    overlap = int(source.get("overlap_window_seconds", 120))
+                    start_epoch = (
+                        max(0, int(cursor_value) - overlap)
+                        if cursor_value is not None
+                        else max(0, int(current.timestamp()) - 30 * 86400)
+                    )
+                    payload_data["since"] = datetime.fromtimestamp(
+                        start_epoch, timezone.utc
+                    ).isoformat().replace("+00:00", "Z")
+                    payload_data["scan_until"] = current.astimezone(
+                        timezone.utc
+                    ).isoformat().replace("+00:00", "Z")
         cursor = state.get("last_cursor")
         if cursor is not None:
             overlap = int(source.get("overlap_window_seconds", 120))
             if source_id == "hacker_news":
                 payload_data["after"] = max(0, int(cursor) - overlap)
-            elif source_id == "github_issues":
-                payload_data["since"] = (
-                    datetime.fromtimestamp(max(0, int(cursor) - overlap), timezone.utc)
-                    .isoformat().replace("+00:00", "Z")
-                )
             elif source_id == "stack_exchange":
                 payload_data["fromdate"] = max(0, int(cursor) - overlap)
-            else:
+            elif source_id != "github_issues":
                 payload_data["cursor"] = cursor
         task = task_manager.create_task(
             task_type=worker_id,
