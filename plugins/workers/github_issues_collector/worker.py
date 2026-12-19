@@ -70,8 +70,8 @@ class GitHubIssuesCollectorWorker(BaseWorker):
         if not query:
             query = self.DEFAULT_QUERY
 
-        # GitHub's issue-search updated qualifier is date-granular. Keep the
-        # scheduler's overlap window and rely on source+ID upsert for duplicates.
+        # Search supports timestamp qualifiers. Keep a fixed bounded window
+        # across pages and rely on source+ID upsert for inclusive split boundaries.
         since = _parse_timestamp(data.get("since"))
         scan_until = _parse_timestamp(data.get("scan_until"))
         page = max(1, min(int(data.get("page", 1)), 10))
