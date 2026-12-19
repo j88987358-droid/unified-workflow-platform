@@ -113,6 +113,12 @@ def _schedule_due_source_tasks(
         }
         if source_id == "hacker_news":
             payload_data["query"] = source.get("query", "automation")
+        elif source_id == "github_issues":
+            payload_data["query"] = source.get(
+                "query",
+                '(automation OR workflow OR "manual process" OR "data entry")',
+            )
+            payload_data["request_headers"] = scheduler.request_headers(source_id)
         cursor = state.get("last_cursor")
         if cursor is not None:
             overlap = int(source.get("overlap_window_seconds", 120))
@@ -152,13 +158,23 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
         status = task.get("status")
         if status == "SUCCESS":
             result = task.get("result") or {}
-            scheduler.record_success(
-                source_id,
-                cursor=result.get("max_created_at_i"),
-                request_count=int(result.get("request_count", 1)),
-                task_id=task_id,
-                now=current_time,
+            cursor = (
+                result.get("max_updated_at_epoch")
+                if source_id == "github_issues"
+                else result.get("max_created_at_i")
             )
+            if result.get("not_modified") is True:
+                scheduler.record_not_modified(source_id, now=current_time)
+            else:
+                scheduler.record_success(
+                    source_id,
+                    cursor=cursor,
+                    etag=result.get("etag"),
+                    last_modified=result.get("last_modified"),
+                    request_count=int(result.get("request_count", 1)),
+                    task_id=task_id,
+                    now=current_time,
+                )
         elif status in {"FAILED", "DEAD_LETTER"}:
             history = task.get("history") or []
             details = history[-1].get("details") if history else {}
