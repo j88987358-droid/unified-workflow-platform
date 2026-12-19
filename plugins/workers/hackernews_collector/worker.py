@@ -100,8 +100,11 @@ class HackerNewsCollectorWorker(BaseWorker):
             if not isinstance(hit, dict):
                 non_dict_hit_count += 1
                 continue
-            # The API request is already constrained with tags=story. Do not
-            # reject valid stories merely because an optional story_id field exists.
+            # Algolia comment hits expose story_id/comment_text; never persist
+            # them as standalone stories, even if a mocked or malformed response
+            # includes them despite the tags=story filter.
+            if "comment_text" in hit or "story_id" in hit:
+                continue
             object_id = hit.get("objectID")
             if object_id is None:
                 missing_object_id_count += 1
