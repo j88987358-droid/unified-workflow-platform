@@ -170,6 +170,7 @@ class PublicSourceSchedulerState:
                 "github_search_since": None,
                 "github_search_until": None,
                 "github_search_max_updated_at": None,
+                "github_search_pending_windows": [],
                 "last_success_at": timestamp,
                 "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
                 "etag": etag if etag is not None else item.get("etag"),
