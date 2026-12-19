@@ -4,8 +4,6 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from platform_core.contracts.base_worker import BaseWorker
 from platform_core.monitoring.monitoring_repository import MonitoringRepository
@@ -49,19 +47,8 @@ class GitHubIssuesCollectorWorker(BaseWorker):
             raise RuntimeError("Shared storage is required for GitHub Issues collection")
         self.repository = MonitoringRepository(storage)
         self.session = requests.Session()
-        retry = Retry(
-            total=3,
-            connect=3,
-            read=3,
-            status=3,
-            backoff_factor=1,
-            status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset({"GET"}),
-            respect_retry_after_header=True,
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry)
-        self.session.mount("https://", adapter)
+        # One HTTP attempt per scheduled poll. The shared source scheduler
+        # owns backoff; hidden adapter retries would exceed the request budget.
         self.session.headers.update({
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
