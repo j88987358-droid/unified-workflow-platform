@@ -73,16 +73,20 @@ class GitHubIssuesCollectorWorker(BaseWorker):
         # GitHub's issue-search updated qualifier is date-granular. Keep the
         # scheduler's overlap window and rely on source+ID upsert for duplicates.
         since = _parse_timestamp(data.get("since"))
+        scan_until = _parse_timestamp(data.get("scan_until"))
+        page = max(1, min(int(data.get("page", 1)), 10))
         query_parts = [query, "is:issue"]
         if since is not None:
-            query_parts.append(f"updated:>={since.date().isoformat()}")
+            query_parts.append(f"updated:>={since.isoformat(timespec='seconds')}")
+        if scan_until is not None:
+            query_parts.append(f"updated:<={scan_until.isoformat(timespec='seconds')}")
         search_query = " ".join(query_parts)
         params = {
             "q": search_query,
             "sort": "updated",
-            "order": "desc",
+            "order": "asc",
             "per_page": limit,
-            "page": 1,
+            "page": page,
         }
         headers = data.get("request_headers")
         if not isinstance(headers, dict):
@@ -206,6 +210,19 @@ class GitHubIssuesCollectorWorker(BaseWorker):
             "last_modified": last_modified,
             "conditional_headers_sent": sorted(headers.keys()),
             "incomplete_results": bool(payload.get("incomplete_results", False)),
+            "page": page,
+            "total_count": int(payload.get("total_count", 0) or 0),
+            "scan_until": data.get("scan_until"),
+            "scan_since": data.get("since"),
+            "scan_complete": (
+                not bool(payload.get("incomplete_results", False))
+                and (
+                    len(payload["items"]) < limit
+                    or page * limit >= int(payload.get("total_count", 0) or 0)
+                    or page >= 10
+                )
+            ),
+            "next_page": page + 1,
             "sample_record": sample_record,
         }
 
