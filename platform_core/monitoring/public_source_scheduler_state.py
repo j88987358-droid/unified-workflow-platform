@@ -30,6 +30,7 @@ class PublicSourceSchedulerState:
         "github_search_since": None,
         "github_search_until": None,
         "github_search_max_updated_at": None,
+        "github_search_pending_windows": [],
         "updated_at": None,
     }
 
@@ -222,16 +223,23 @@ class PublicSourceSchedulerState:
         return self._mutate(apply)[source_id]
 
 
-    def record_pagination_progress(self, source_id, next_page, scan_since, scan_until, max_updated_at_epoch=None, task_id=None, now=None):
-        """Persist a bounded GitHub Search continuation without advancing its cursor."""
-        if type(next_page) is not int or next_page < 2 or next_page > 10:
-            raise ValueError("next_page must be between 2 and 10")
+    def record_pagination_progress(
+        self, source_id, next_page, scan_since, scan_until,
+        max_updated_at_epoch=None, pending_windows=None, task_id=None, now=None,
+    ):
+        """Persist one Search API page/window and its bounded continuation."""
+        if type(next_page) is not int or next_page < 1 or next_page > 10:
+            raise ValueError("next_page must be between 1 and 10")
         if not isinstance(scan_since, str) or not scan_since:
             raise ValueError("scan_since is required")
         if not isinstance(scan_until, str) or not scan_until:
             raise ValueError("scan_until is required")
-        if max_updated_at_epoch is not None and (type(max_updated_at_epoch) is not int or max_updated_at_epoch < 0):
+        if max_updated_at_epoch is not None and (
+            type(max_updated_at_epoch) is not int or max_updated_at_epoch < 0
+        ):
             raise ValueError("max_updated_at_epoch must be a non-negative integer")
+        if pending_windows is not None and not isinstance(pending_windows, list):
+            raise ValueError("pending_windows must be a list")
         timestamp = self._iso(now or self.clock())
 
         def apply(current):
@@ -244,9 +252,18 @@ class PublicSourceSchedulerState:
                 "github_search_page": next_page,
                 "github_search_since": scan_since,
                 "github_search_until": scan_until,
-                "github_search_max_updated_at": max(item.get("github_search_max_updated_at") or 0, max_updated_at_epoch or 0) or None,
+                "github_search_max_updated_at": max(
+                    item.get("github_search_max_updated_at") or 0,
+                    max_updated_at_epoch or 0,
+                ) or None,
+                "github_search_pending_windows": (
+                    pending_windows if pending_windows is not None
+                    else item.get("github_search_pending_windows", [])
+                ),
                 "last_success_at": timestamp,
-                "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
+                "next_due_at": (
+                    datetime.fromisoformat(timestamp) + timedelta(seconds=interval)
+                ).isoformat(),
                 "last_poll_status": 200,
                 "last_request_count": 1,
                 "last_task_id": task_id or item.get("active_task_id") or item.get("last_task_id"),
