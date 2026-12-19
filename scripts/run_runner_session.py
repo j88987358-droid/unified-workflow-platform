@@ -119,6 +119,24 @@ def _schedule_due_source_tasks(
                 '(automation OR workflow OR "manual process" OR "data entry")',
             )
             payload_data["request_headers"] = scheduler.request_headers(source_id)
+            payload_data["page"] = int(state.get("github_search_page") or 1)
+            if payload_data["page"] > 1:
+                payload_data["since"] = state.get("github_search_since")
+                payload_data["scan_until"] = state.get("github_search_until")
+            else:
+                cursor_value = state.get("last_cursor")
+                overlap = int(source.get("overlap_window_seconds", 120))
+                start_epoch = (
+                    max(0, int(cursor_value) - overlap)
+                    if cursor_value is not None
+                    else max(0, int(current.timestamp()) - 30 * 86400)
+                )
+                payload_data["since"] = datetime.fromtimestamp(
+                    start_epoch, timezone.utc
+                ).isoformat().replace("+00:00", "Z")
+                payload_data["scan_until"] = current.astimezone(
+                    timezone.utc
+                ).isoformat().replace("+00:00", "Z")
         cursor = state.get("last_cursor")
         if cursor is not None:
             overlap = int(source.get("overlap_window_seconds", 120))
@@ -160,6 +178,30 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
             result = task.get("result") or {}
             if result.get("not_modified") is True:
                 scheduler.record_not_modified(source_id, now=current_time)
+            elif source_id == "github_issues" and (
+                result.get("incomplete_results") is True
+                or result.get("scan_complete") is False
+            ):
+                page = int(result.get("page") or 1)
+                scan_since = result.get("scan_since")
+                scan_until = result.get("scan_until")
+                if page >= 10:
+                    scheduler.record_failure(
+                        source_id,
+                        "GitHub Search page ceiling reached; time-window partition required",
+                        task_id=task_id,
+                        now=current_time,
+                    )
+                else:
+                    scheduler.record_pagination_progress(
+                        source_id,
+                        next_page=page + 1,
+                        scan_since=scan_since,
+                        scan_until=scan_until,
+                        max_updated_at_epoch=result.get("max_updated_at_epoch"),
+                        task_id=task_id,
+                        now=current_time,
+                    )
             else:
                 cursor = (
                     result.get("max_updated_at_epoch")
