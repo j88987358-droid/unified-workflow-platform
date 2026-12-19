@@ -219,7 +219,6 @@ class GitHubIssuesCollectorWorker(BaseWorker):
                 and (
                     len(payload["items"]) < limit
                     or page * limit >= int(payload.get("total_count", 0) or 0)
-                    or page >= 10
                 )
             ),
             "next_page": page + 1,
