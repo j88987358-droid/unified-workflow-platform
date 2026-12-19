@@ -67,9 +67,10 @@ class GitHubIssuesCollectorWorker(BaseWorker):
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "UnifiedWorkflowPlatform/1.0",
         })
-        token = os.environ.get("UWP_GITHUB_TOKEN", "").strip()
-        if token:
-            self.session.headers["Authorization"] = f"Bearer {token}"
+        # Deliberately do not authenticate this collector: an authenticated
+        # token could expose private repositories/issues, violating the
+        # public-only source policy. Unauthenticated Search API quota is
+        # bounded by the one-request-per-poll scheduler.
         self.limit = max(1, min(int(os.environ.get("UWP_GITHUB_ISSUE_LIMIT", "30")), 100))
 
     def execute(self, task):
