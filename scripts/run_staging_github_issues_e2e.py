@@ -106,8 +106,25 @@ def main():
             request_count=1,
         )
         saved_headers = scheduler.request_headers(scheduler_probe_id)
+        # GitHub Search may omit cache validators. Preserve real validators
+        # when present; otherwise use a deliberately non-matching probe ETag
+        # to verify that the worker sends conditional headers. A 200 is then
+        # expected; only a real upstream validator can legitimately yield 304.
+        validator_source = "github_api"
         if not saved_headers.get("If-None-Match") and not saved_headers.get("If-Modified-Since"):
-            raise RuntimeError("GitHub API response supplied no conditional validator")
+            probe_etag = '"uwp-staging-conditional-probe-no-match"'
+            scheduler.record_success(
+                scheduler_probe_id,
+                cursor=result.get("max_updated_at_epoch"),
+                etag=probe_etag,
+                last_modified=None,
+                status_code=result.get("status_code", 200),
+                request_count=1,
+            )
+            saved_headers = scheduler.request_headers(scheduler_probe_id)
+            validator_source = "synthetic_probe"
+        if not saved_headers:
+            raise RuntimeError("Scheduler failed to produce conditional request headers")
         second_poll_data = {
             **poll_data,
             "request_headers": saved_headers,
@@ -115,6 +132,8 @@ def main():
         second_result = worker.execute({"payload": {"data": second_poll_data}})
         if second_result.get("request_count") != 1:
             raise RuntimeError("Conditional poll must issue exactly one HTTP request")
+        if second_result.get("conditional_headers_sent") != sorted(saved_headers.keys()):
+            raise RuntimeError("Worker did not pass persisted conditional headers to HTTP client")
         if second_result.get("status_code") == 304:
             scheduler.record_not_modified(scheduler_probe_id)
             conditional_not_modified = True
@@ -148,6 +167,8 @@ def main():
         print("staging_github_issues_e2e_cursor_readback=true")
         print("staging_github_issues_e2e_github_api_request_calls=2")
         print("staging_github_issues_e2e_conditional_headers_persisted=true")
+        print(f"staging_github_issues_e2e_validator_source={validator_source}")
+        print(f"staging_github_issues_e2e_conditional_headers_sent={','.join(second_result.get('conditional_headers_sent', []))}")
         print(f"staging_github_issues_e2e_conditional_status={second_result.get('status_code')}")
         print(f"staging_github_issues_e2e_304_not_modified={str(conditional_not_modified).lower()}")
         print("staging_github_issues_e2e_scheduler_cursor_persisted=true")
