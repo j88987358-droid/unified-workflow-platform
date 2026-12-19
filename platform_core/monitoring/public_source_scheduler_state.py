@@ -26,6 +26,8 @@ class PublicSourceSchedulerState:
         "last_request_count": 0,
         "active_task_id": None,
         "last_task_id": None,
+        "github_search_page": 1,
+        "github_search_since": None,
         "updated_at": None,
     }
 
@@ -213,6 +215,38 @@ class PublicSourceSchedulerState:
 
         return self._mutate(apply)[source_id]
 
+
+    def record_pagination_progress(self, source_id, next_page, scan_since, now=None):
+        """Persist a bounded GitHub Search continuation without advancing its cursor."""
+        if type(next_page) is not int or next_page < 2 or next_page > 10:
+            raise ValueError("next_page must be between 2 and 10")
+        if not isinstance(scan_since, str) or not scan_since:
+            raise ValueError("scan_since is required")
+        timestamp = self._iso(now or self.clock())
+
+        def apply(current):
+            state = current if isinstance(current, dict) else {}
+            item = {**self.DEFAULT_STATE, **state.get(source_id, {})}
+            interval = item.get("target_interval_seconds")
+            if type(interval) is not int or interval < 1:
+                raise ValueError(f"source {source_id!r} has no valid configured interval")
+            item.update({
+                "github_search_page": next_page,
+                "github_search_since": scan_since,
+                "last_success_at": timestamp,
+                "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
+                "last_poll_status": 200,
+                "last_request_count": 1,
+                "last_task_id": item.get("active_task_id") or item.get("last_task_id"),
+                "active_task_id": None,
+                "last_error": None,
+                "consecutive_failures": 0,
+                "retry_after": None,
+                "updated_at": timestamp,
+            })
+            state[source_id] = item
+            return state
+        return self._mutate(apply)[source_id]
 
     def record_not_modified(self, source_id, now=None):
         """Record a conditional GET 304 without moving the incremental cursor."""
