@@ -5,6 +5,7 @@ on:
     branches:
       - work/phase-a-rca-01-hybrid-leases
       - work/p1-global-fencing-enforcement
+      - work/github-issues-worker
     paths:
       - '**.py'
       - 'apps_script/**'
@@ -126,10 +127,13 @@ jobs:
             "PART1_IMPLEMENTATION_REPORT.md"
             "plugins/workers/hackernews_collector/worker.json"
             "plugins/workers/hackernews_collector/worker.py"
+            "plugins/workers/github_issues_collector/worker.json"
+            "plugins/workers/github_issues_collector/worker.py"
             "plugins/workers/reddit_collector/worker.json"
             "plugins/workers/reddit_collector/worker.py"
             "config/registration-approvals.json"
             "tests/test_public_source_workers.py"
+            "tests/test_github_issues_collector.py"
             "scripts/run_recovery_watchdog.py"
             "tests/test_recovery_watchdog.py"
             ".github/workflows/phase-a-recovery-watchdog.yml"
