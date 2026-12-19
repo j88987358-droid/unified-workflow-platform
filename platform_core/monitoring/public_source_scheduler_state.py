@@ -222,7 +222,7 @@ class PublicSourceSchedulerState:
         return self._mutate(apply)[source_id]
 
 
-    def record_pagination_progress(self, source_id, next_page, scan_since, scan_until, max_updated_at_epoch=None, now=None):
+    def record_pagination_progress(self, source_id, next_page, scan_since, scan_until, max_updated_at_epoch=None, task_id=None, now=None):
         """Persist a bounded GitHub Search continuation without advancing its cursor."""
         if type(next_page) is not int or next_page < 2 or next_page > 10:
             raise ValueError("next_page must be between 2 and 10")
@@ -249,7 +249,7 @@ class PublicSourceSchedulerState:
                 "next_due_at": (datetime.fromisoformat(timestamp) + timedelta(seconds=interval)).isoformat(),
                 "last_poll_status": 200,
                 "last_request_count": 1,
-                "last_task_id": item.get("active_task_id") or item.get("last_task_id"),
+                "last_task_id": task_id or item.get("active_task_id") or item.get("last_task_id"),
                 "active_task_id": None,
                 "last_error": None,
                 "consecutive_failures": 0,
