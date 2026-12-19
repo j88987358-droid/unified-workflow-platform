@@ -200,10 +200,6 @@ class PublicSourceSchedulerState:
             type(retry_after_seconds) not in (int, float) or retry_after_seconds < 0
         ):
             raise ValueError("retry_after_seconds must be non-negative")
-        if not isinstance(scan_until, str) or not scan_until:
-            raise ValueError("scan_until is required")
-        if max_updated_at_epoch is not None and (type(max_updated_at_epoch) is not int or max_updated_at_epoch < 0):
-            raise ValueError("max_updated_at_epoch must be a non-negative integer")
         timestamp = self._iso(now or self.clock())
 
         def apply(current):
@@ -232,6 +228,10 @@ class PublicSourceSchedulerState:
             raise ValueError("next_page must be between 2 and 10")
         if not isinstance(scan_since, str) or not scan_since:
             raise ValueError("scan_since is required")
+        if not isinstance(scan_until, str) or not scan_until:
+            raise ValueError("scan_until is required")
+        if max_updated_at_epoch is not None and (type(max_updated_at_epoch) is not int or max_updated_at_epoch < 0):
+            raise ValueError("max_updated_at_epoch must be a non-negative integer")
         timestamp = self._iso(now or self.clock())
 
         def apply(current):
