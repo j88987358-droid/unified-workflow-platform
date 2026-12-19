@@ -5,9 +5,22 @@ on:
     branches:
       - work/github-issues-worker-p1
     paths:
+      - "**.py"
+      - "apps_script/**"
       - "plugins/workers/github_issues_collector/**"
-      - "tests/test_github_issues_collector.py"
-      - ".github/workflows/github-issues-worker-ci.yml"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/**"
+  pull_request:
+    branches:
+      - work/p1-global-fencing-enforcement
+    paths:
+      - "**.py"
+      - "apps_script/**"
+      - "plugins/workers/github_issues_collector/**"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
@@ -18,10 +31,11 @@ concurrency:
 
 jobs:
   worker-tests:
+    name: GitHub Issues worker and scheduler tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout feature branch
+      - name: Checkout PR or feature branch
         uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -33,7 +47,46 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-persistence.txt
-      - name: Run GitHub Issues worker tests
+      - name: Run GitHub Issues worker and scheduler tests
         run: python -m pytest -q tests/test_github_issues_collector.py
-      - name: Compile worker
-        run: python -m py_compile plugins/workers/github_issues_collector/worker.py
+      - name: Compile GitHub Issues worker and runner
+        run: |
+          python -m py_compile plugins/workers/github_issues_collector/worker.py
+          python -m py_compile scripts/run_runner_session.py
+          python -m py_compile scripts/run_staging_github_issues_e2e.py
+
+  full-python-suite:
+    name: Full platform regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR or feature branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-persistence.txt
+      - name: Run complete Python test suite
+        run: python -m pytest -q --junitxml=python-test-results.xml
+      - name: Compile platform and test sources
+        run: python -m compileall -q platform_core plugins tests scripts
+
+  apps-script-tests:
+    name: Apps Script backend regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout PR or feature branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Apps Script backend tests
+        run: node --test tests/apps_script_backend.test.js
