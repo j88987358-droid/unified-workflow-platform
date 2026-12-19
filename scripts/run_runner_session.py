@@ -118,7 +118,6 @@ def _schedule_due_source_tasks(
                 "query",
                 '(automation OR workflow OR "manual process" OR "data entry")',
             )
-            payload_data["request_headers"] = scheduler.request_headers(source_id)
             payload_data["page"] = int(state.get("github_search_page") or 1)
             if payload_data["page"] > 1 or state.get("github_search_since"):
                 payload_data["since"] = state.get("github_search_since")
