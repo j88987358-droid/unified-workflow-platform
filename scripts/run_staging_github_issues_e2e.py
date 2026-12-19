@@ -1,0 +1,114 @@
+"""Bounded staging-only GitHub Issues -> Apps Script persistence E2E."""
+import os
+import re
+import sys
+import uuid
+from datetime import datetime, timezone
+
+from platform_core.execution.runner_lease_manager import RunnerLeaseManager
+from platform_core.storage.apps_script_storage import AppsScriptStorage
+from plugins.workers.github_issues_collector.worker import GitHubIssuesCollectorWorker
+
+
+def main():
+    url = os.environ.get("GOOGLE_APPS_SCRIPT_URL", "").strip()
+    token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
+    if not url or not token:
+        raise RuntimeError("Staging Apps Script secrets are required")
+    if not re.match(
+        r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$",
+        url,
+    ):
+        raise RuntimeError("Refusing non-standard Apps Script deployment URL")
+    if os.environ.get("UWP_SOURCE_REF") != "refs/heads/work/github-issues-worker-p1":
+        raise RuntimeError("E2E must run from the isolated GitHub Issues worker branch")
+
+    run_id = os.environ.get("GITHUB_RUN_ID", "manual")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    validation_id = f"{run_id}-{attempt}"
+    owner = f"staging-gh-issues-e2e-{run_id}-{attempt}-{uuid.uuid4().hex[:8]}"
+    storage = AppsScriptStorage(url=url, token=token)
+    if storage.health_check() is not True:
+        raise RuntimeError("Staging Apps Script health check failed")
+
+    lease = RunnerLeaseManager(
+        storage, lease_seconds=180, heartbeat_interval=45, owner=owner
+    )
+    worker = GitHubIssuesCollectorWorker()
+    acquired = False
+    cursor_key = f"staging_github_issues_e2e_cursor:{validation_id}"
+    try:
+        lease.acquire()
+        acquired = True
+        fence_owner, fence_token = lease.fencing_context()
+        storage.set_monitoring_fencing_context(fence_owner, fence_token)
+        worker.initialize({"storage": storage})
+
+        result = worker.execute({
+            "payload": {"data": {"query": "is:issue", "limit": 5, "page": 1}}
+        })
+        if result.get("request_count") != 1:
+            raise RuntimeError("Expected exactly one GitHub Search API request")
+        if result.get("status_code") != 200:
+            raise RuntimeError(f"Unexpected GitHub Search API status: {result.get('status_code')}")
+        sample = result.get("sample_record")
+        if not isinstance(sample, dict):
+            raise RuntimeError(
+                "No public issue was returned; refusing to claim persistence/dedupe pass"
+            )
+        if not sample.get("url", "").startswith("https://github.com/"):
+            raise RuntimeError("Public GitHub issue URL validation failed")
+
+        # The worker already inserted the record. Re-upsert must resolve to the
+        # same source/source_id key and report inserted=false.
+        duplicate = storage.monitor_upsert(sample)
+        if duplicate.get("inserted") is not False:
+            raise RuntimeError("Google Sheets duplicate rejection assertion failed")
+
+        cursor_value = {
+            "source": "github_issues",
+            "cursor": result.get("max_updated_at_epoch"),
+            "validation_id": validation_id,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if cursor_value["cursor"] is None:
+            raise RuntimeError("Cannot persist a cursor without a valid updated_at value")
+        storage.fenced_atomic_update(
+            cursor_key,
+            lambda _current: cursor_value,
+            fence_owner,
+            fence_token,
+        )
+        if storage.get(cursor_key) != cursor_value:
+            raise RuntimeError("Staging cursor read-back assertion failed")
+
+        lease.check()
+        print("staging_github_issues_e2e_status=PASS")
+        print(f"staging_github_issues_e2e_validation_id={validation_id}")
+        print(f"staging_github_issues_e2e_requested={result.get('requested', 0)}")
+        print(f"staging_github_issues_e2e_saved={result.get('saved', 0)}")
+        print(f"staging_github_issues_e2e_inserted={result.get('inserted_count', 0)}")
+        print("staging_github_issues_e2e_duplicate_rejected=true")
+        print("staging_github_issues_e2e_cursor_readback=true")
+        print("staging_github_issues_e2e_github_api_request_calls=1")
+        print("staging_github_issues_e2e_storage_target=STAGING")
+    finally:
+        try:
+            worker.shutdown()
+        finally:
+            if acquired:
+                try:
+                    storage.delete(cursor_key)
+                finally:
+                    lease.release()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(
+            f"staging_github_issues_e2e_status=FAIL error_type={type(exc).__name__}",
+            file=sys.stderr,
+        )
+        raise
