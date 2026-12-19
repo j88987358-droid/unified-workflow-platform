@@ -271,3 +271,151 @@ def test_github_issues_not_modified_does_not_advance_cursor():
     assert state["last_poll_status"] == 304
     assert state["last_request_count"] == 1
     assert state["active_task_id"] is None
+
+
+def test_github_issues_worker_uses_persisted_page_and_timestamp_window():
+    module = _load_worker()
+    worker = module.GitHubIssuesCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = FakeSession({
+        "items": [{
+            "number": 44,
+            "title": "Page two issue",
+            "body": "A second-page result",
+            "html_url": "https://github.com/example/project/issues/44",
+            "repository_url": "https://api.github.com/repos/example/project",
+            "created_at": "2026-12-18T10:00:00Z",
+            "updated_at": "2026-12-19T10:00:00Z",
+            "comments": 0,
+            "labels": [],
+            "user": {"login": "contributor"},
+        }],
+        "total_count": 150,
+        "incomplete_results": False,
+    })
+
+    result = worker.execute({"payload": {"data": {
+        "limit": 30,
+        "page": 2,
+        "since": "2026-12-19T09:00:00Z",
+        "scan_until": "2026-12-19T10:00:00Z",
+    }}})
+
+    params = parse_qs(urlparse(worker.session.calls[0][0]).query)
+    query = params["q"][0]
+    assert params["page"] == ["2"]
+    assert "updated:>=2026-12-19T09:00:00+00:00" in query
+    assert "updated:<=2026-12-19T10:00:00+00:00" in query
+    assert result["page"] == 2
+    assert result["scan_complete"] is True
+    assert result["scan_since"] == "2026-12-19T09:00:00Z"
+    assert result["scan_until"] == "2026-12-19T10:00:00Z"
+    assert len(worker.session.calls) == 1
+
+
+def test_github_issues_incomplete_page_persists_continuation_without_cursor_advance():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {
+        "id": "github_issues",
+        "worker_id": "github_issues_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    start = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    scheduler.record_success("github_issues", cursor=1797674300, now=start)
+    due = start.replace(minute=1)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=due
+    )
+    task_id = scheduled[0][1]
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "page": 1,
+        "scan_since": "2026-12-19T09:58:00Z",
+        "scan_until": "2026-12-19T10:01:00Z",
+        "incomplete_results": True,
+        "scan_complete": False,
+        "total_count": 150,
+        "requested": 30,
+        "max_updated_at_epoch": 1797674400,
+        "request_count": 1,
+        "status_code": 200,
+    }})
+
+    _record_source_task_outcomes(scheduler, manager, now=due)
+    state = scheduler.get("github_issues")
+    assert state["last_cursor"] == 1797674300
+    assert state["github_search_page"] == 2
+    assert state["github_search_since"] == "2026-12-19T09:58:00Z"
+    assert state["github_search_until"] == "2026-12-19T10:01:00Z"
+    assert state["github_search_max_updated_at"] == 1797674400
+    assert state["active_task_id"] is None
+
+    next_due = due.replace(minute=2)
+    scheduled_next = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=next_due
+    )
+    next_data = manager.get_task(scheduled_next[0][1])["payload"]["data"]
+    assert next_data["page"] == 2
+    assert next_data["since"] == "2026-12-19T09:58:00Z"
+    assert next_data["scan_until"] == "2026-12-19T10:01:00Z"
+    assert "request_headers" not in next_data
+
+
+def test_github_issues_page_ten_splits_window_without_advancing_cursor():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {"id": "github_issues", "worker_id": "github_issues_collector", "target_interval_seconds": 60}
+    scheduler.register_sources([source])
+    start = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    scheduler.record_success("github_issues", cursor=1797674300, now=start)
+    scheduler.record_pagination_progress(
+        "github_issues", 10, "2026-12-19T09:00:00Z",
+        "2026-12-19T10:00:00Z", max_updated_at_epoch=1797674400,
+        now=start.replace(minute=1),
+    )
+    due = start.replace(minute=2)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=due
+    )
+    task_id = scheduled[0][1]
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "page": 10,
+        "scan_since": "2026-12-19T09:00:00Z",
+        "scan_until": "2026-12-19T10:00:00Z",
+        "incomplete_results": False,
+        "scan_complete": False,
+        "total_count": 1500,
+        "requested": 100,
+        "max_updated_at_epoch": 1797674400,
+        "request_count": 1,
+        "status_code": 200,
+    }})
+
+    _record_source_task_outcomes(scheduler, manager, now=due)
+    state = scheduler.get("github_issues")
+    assert state["last_cursor"] == 1797674300
+    assert state["github_search_page"] == 1
+    assert state["github_search_pending_windows"]
+    assert state["github_search_since"] == state["github_search_pending_windows"][0]["since"]
+    assert state["github_search_until"] == state["github_search_pending_windows"][0]["until"]
+    assert len(state["github_search_pending_windows"]) == 2
