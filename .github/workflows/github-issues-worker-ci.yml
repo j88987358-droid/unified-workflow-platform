@@ -3,7 +3,7 @@ name: GitHub Issues Worker CI
 on:
   push:
     branches:
-      - work/github-issues-worker-clean
+      - work/github-issues-worker-p1
     paths:
       - "plugins/workers/github_issues_collector/**"
       - "tests/test_github_issues_collector.py"
