@@ -204,6 +204,7 @@ class GitHubIssuesCollectorWorker(BaseWorker):
             "status_code": status_code,
             "etag": etag,
             "last_modified": last_modified,
+            "conditional_headers_sent": sorted(headers.keys()),
             "incomplete_results": bool(payload.get("incomplete_results", False)),
             "sample_record": sample_record,
         }
