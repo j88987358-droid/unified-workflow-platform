@@ -53,7 +53,8 @@
         "max_pages_per_poll": 1,
         "conditional_get": true,
         "notes": "Use one broad bounded query or webhook delivery; persist ETag and updated cursor. Do not fan out one request per repository."
-      }
+      },
+      "query": "(automation OR workflow OR \"manual process\" OR \"data entry\")"
     },
     {
       "id": "stack_exchange",
