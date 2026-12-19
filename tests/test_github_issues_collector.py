@@ -153,7 +153,7 @@ def test_github_issues_scheduler_passes_saved_conditional_headers():
     scheduler.register_sources([source])
     scheduler.record_success(
         "github_issues",
-        cursor=1797684000,
+        cursor=1797674400,
         etag='"etag-v1"',
         last_modified="Sat, 19 Dec 2026 10:00:00 GMT",
         now=datetime(2026, 12, 19, 10, 1, tzinfo=timezone.utc),
