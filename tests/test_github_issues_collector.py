@@ -131,3 +131,143 @@ def test_github_issues_worker_requires_shared_storage():
     module = _load_worker()
     with pytest.raises(RuntimeError, match="Shared storage"):
         module.GitHubIssuesCollectorWorker().initialize({})
+
+
+def test_github_issues_scheduler_passes_saved_conditional_headers():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from scripts.run_runner_session import _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    source = {
+        "id": "github_issues",
+        "worker_id": "github_issues_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+        "query": "is:issue automation",
+    }
+    scheduler.register_sources([source])
+    scheduler.record_success(
+        "github_issues",
+        cursor=1797684000,
+        etag='"etag-v1"',
+        last_modified="Sat, 19 Dec 2026 10:00:00 GMT",
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=timezone.utc),
+    )
+
+    scheduled = _schedule_due_source_tasks(
+        scheduler,
+        manager,
+        [source],
+        {"github_issues_collector"},
+        now=datetime(2026, 12, 19, 10, 2, tzinfo=timezone.utc),
+    )
+    task = manager.get_task(scheduled[0][1])
+    data = task["payload"]["data"]
+
+    assert data["query"] == "is:issue automation"
+    assert data["request_headers"] == {
+        "If-None-Match": '"etag-v1"',
+        "If-Modified-Since": "Sat, 19 Dec 2026 10:00:00 GMT",
+    }
+    assert data["since"] == "2026-12-19T09:58:00Z"
+
+
+def test_github_issues_success_persists_updated_cursor_and_validators():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {
+        "id": "github_issues",
+        "worker_id": "github_issues_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=now
+    )
+    task_id = scheduled[0][1]
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "source": "github_issues",
+        "saved": 2,
+        "max_updated_at_epoch": 1797674400,
+        "etag": '"etag-v2"',
+        "last_modified": "Sat, 19 Dec 2026 10:00:00 GMT",
+        "status_code": 200,
+        "request_count": 1,
+    }})
+
+    _record_source_task_outcomes(scheduler, manager, now=now)
+
+    state = scheduler.get("github_issues")
+    assert state["last_cursor"] == 1797674400
+    assert state["etag"] == '"etag-v2"'
+    assert state["last_modified"] == "Sat, 19 Dec 2026 10:00:00 GMT"
+    assert state["last_request_count"] == 1
+    assert state["active_task_id"] is None
+
+
+def test_github_issues_not_modified_does_not_advance_cursor():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.storage.memory_storage import InMemoryStorage
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {
+        "id": "github_issues",
+        "worker_id": "github_issues_collector",
+        "target_interval_seconds": 60,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    scheduler.record_success(
+        "github_issues",
+        cursor=1797674300,
+        etag='"etag-v2"',
+        now=now,
+    )
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"},
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=timezone.utc)
+    )
+    task_id = scheduled[0][1]
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "source": "github_issues",
+        "not_modified": True,
+        "status_code": 304,
+        "request_count": 1,
+    }})
+
+    _record_source_task_outcomes(
+        scheduler, manager,
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=timezone.utc)
+    )
+
+    state = scheduler.get("github_issues")
+    assert state["last_cursor"] == 1797674300
+    assert state["etag"] == '"etag-v2"'
+    assert state["last_poll_status"] == 304
+    assert state["last_request_count"] == 1
+    assert state["active_task_id"] is None
