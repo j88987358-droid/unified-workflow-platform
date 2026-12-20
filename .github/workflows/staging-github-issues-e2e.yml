@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - work/github-issues-worker-p1
+      - work/github-issues-pagination-fix
     paths:
       - "scripts/run_staging_github_issues_e2e.py"
       - ".github/workflows/staging-github-issues-e2e.yml"
@@ -32,7 +33,7 @@ jobs:
       - name: Checkout isolated GitHub Issues worker branch
         uses: actions/checkout@v4
         with:
-          ref: work/github-issues-worker-p1
+          ref: ${{ github.ref }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
