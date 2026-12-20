@@ -282,7 +282,6 @@ class PublicSourceSchedulerState:
                 "active_task_id": None,
                 "last_error": None,
                 "consecutive_failures": 0,
-                "retry_after": None,
                 "updated_at": timestamp,
             })
             state[source_id] = item
