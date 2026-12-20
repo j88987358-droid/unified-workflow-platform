@@ -160,6 +160,67 @@ def main():
         if conditional_not_modified and scheduler_state.get("last_cursor") != result.get("max_updated_at_epoch"):
             raise RuntimeError("304 response incorrectly advanced the scheduler cursor")
 
+        # Persist controlled pagination states to the real staging Apps Script
+        # store. This does not issue additional GitHub API requests; it verifies
+        # that page/window continuation survives a read-after-write round trip.
+        scan_since = "2026-12-01T00:00:00Z"
+        scan_until = "2026-12-20T00:00:00Z"
+        current_window = {"since": scan_since, "until": scan_until}
+        scheduler.record_pagination_progress(
+            scheduler_probe_id,
+            2,
+            scan_since,
+            scan_until,
+            max_updated_at_epoch=result.get("max_updated_at_epoch"),
+            pending_windows=[current_window],
+        )
+        page_two_state = scheduler.get(scheduler_probe_id)
+        if (
+            page_two_state.get("github_search_page") != 2
+            or page_two_state.get("github_search_since") != scan_since
+            or page_two_state.get("github_search_until") != scan_until
+            or page_two_state.get("github_search_pending_windows") != [current_window]
+            or page_two_state.get("last_cursor") != result.get("max_updated_at_epoch")
+        ):
+            raise RuntimeError("Staging page-2 continuation persistence assertion failed")
+
+        # Match the runner's page-10 overflow strategy: split the saturated
+        # interval at its midpoint and persist both inclusive windows in order.
+        start = datetime.fromisoformat(scan_since.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(scan_until.replace("Z", "+00:00"))
+        midpoint = start + (end - start) / 2
+        left = {
+            "since": start.isoformat().replace("+00:00", "Z"),
+            "until": midpoint.isoformat().replace("+00:00", "Z"),
+        }
+        right = {
+            "since": midpoint.isoformat().replace("+00:00", "Z"),
+            "until": end.isoformat().replace("+00:00", "Z"),
+        }
+        scheduler.record_pagination_progress(
+            scheduler_probe_id,
+            1,
+            left["since"],
+            left["until"],
+            max_updated_at_epoch=result.get("max_updated_at_epoch"),
+            pending_windows=[left, right],
+        )
+        split_state = scheduler.get(scheduler_probe_id)
+        if (
+            split_state.get("github_search_page") != 1
+            or split_state.get("github_search_since") != left["since"]
+            or split_state.get("github_search_until") != left["until"]
+            or split_state.get("github_search_pending_windows") != [left, right]
+            or split_state.get("last_cursor") != result.get("max_updated_at_epoch")
+        ):
+            raise RuntimeError("Staging page-10 split-window persistence assertion failed")
+
+        # Confirm the persisted queue is ordered and the successor window is
+        # recoverable after re-reading from Apps Script storage.
+        restored_windows = split_state.get("github_search_pending_windows") or []
+        if len(restored_windows) != 2 or restored_windows[0] != left or restored_windows[1] != right:
+            raise RuntimeError("Staging split-window read-back assertion failed")
+
         lease.check()
         print("staging_github_issues_e2e_status=PASS")
         print(f"staging_github_issues_e2e_validation_id={validation_id}")
@@ -175,6 +236,9 @@ def main():
         print(f"staging_github_issues_e2e_conditional_status={second_result.get('status_code')}")
         print(f"staging_github_issues_e2e_304_not_modified={str(conditional_not_modified).lower()}")
         print("staging_github_issues_e2e_scheduler_cursor_persisted=true")
+        print("staging_github_issues_e2e_page2_continuation_persisted=true")
+        print("staging_github_issues_e2e_page10_split_windows_persisted=true")
+        print("staging_github_issues_e2e_pagination_state_readback=true")
         print("staging_github_issues_e2e_storage_target=STAGING")
     finally:
         try:
