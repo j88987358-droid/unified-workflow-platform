@@ -133,7 +133,7 @@ def test_github_issues_worker_requires_shared_storage():
         module.GitHubIssuesCollectorWorker().initialize({})
 
 
-def test_github_issues_scheduler_passes_saved_conditional_headers():
+def test_github_issues_scheduler_avoids_shared_conditional_headers_across_pages():
     from datetime import datetime, timezone
     from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
     from platform_core.storage.memory_storage import InMemoryStorage
@@ -170,12 +170,9 @@ def test_github_issues_scheduler_passes_saved_conditional_headers():
     data = task["payload"]["data"]
 
     assert data["query"] == "is:issue automation"
-    assert data["request_headers"] == {
-        "If-None-Match": '"etag-v1"',
-        "If-Modified-Since": "Sat, 19 Dec 2026 10:00:00 GMT",
-    }
+    assert "request_headers" not in data
     assert data["since"] == "2026-12-19T09:58:00Z"
-
+    assert data["page"] == 1
 
 def test_github_issues_success_persists_updated_cursor_and_validators():
     from datetime import datetime, timezone
