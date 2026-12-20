@@ -534,3 +534,113 @@ def test_runner_accepts_registration_when_all_approved_workers_are_ready():
         ["hackernews_collector"],
         registration,
     )
+
+
+def test_stackexchange_worker_collects_public_questions_with_one_request(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker",
+    )
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "items": [{
+                    "question_id": 7654321,
+                    "title": "How can repetitive spreadsheet work be automated?",
+                    "link": "https://stackoverflow.com/questions/7654321/example",
+                    "creation_date": 1797674400,
+                    "last_activity_date": 1797674500,
+                    "score": 8,
+                    "answer_count": 2,
+                    "is_answered": True,
+                    "view_count": 100,
+                    "tags": ["automation", "excel"],
+                    "owner": {"display_name": "Public contributor"},
+                }],
+                "quota_remaining": 9800,
+                "quota_max": 10000,
+                "backoff": 240,
+            }
+
+    class Session:
+        def __init__(self):
+            self.headers = {}
+            self.closed = False
+
+        def get(self, url, params, timeout):
+            captured.update(url=url, params=params, timeout=timeout)
+            return Response()
+
+        def close(self):
+            self.closed = True
+
+    fake = Session()
+    monkeypatch.setattr(module.requests, "Session", lambda: fake)
+    monkeypatch.setenv("STACKEXCHANGE_API_KEY", "test-key")
+    worker = module.StackExchangeCollectorWorker()
+    storage = InMemoryStorage()
+    worker.initialize({"storage": storage})
+
+    result = worker.execute({"payload": {"data": {
+        "site": "stackoverflow",
+        "query": "automation workflow",
+        "tags": ["automation", "excel"],
+        "fromdate": 1797674000,
+        "limit": 25,
+    }}})
+
+    assert captured["url"] == worker.API_URL
+    assert captured["params"]["site"] == "stackoverflow"
+    assert captured["params"]["q"] == "automation workflow"
+    assert captured["params"]["tagged"] == "automation;excel"
+    assert captured["params"]["fromdate"] == 1797674000
+    assert captured["params"]["pagesize"] == 25
+    assert captured["params"]["page"] == 1
+    assert captured["params"]["key"] == "test-key"
+    assert captured["timeout"] == (10, 30)
+    assert result["saved"] == 1
+    assert result["request_count"] == 1
+    assert result["max_creation_date"] == 1797674400
+    assert result["backoff_seconds"] == 240
+    assert result["quota_remaining"] == 9800
+    assert ("monitor_item", "stack_exchange", "7654321") in storage.data
+    worker.shutdown()
+    assert fake.closed is True
+
+
+def test_stackexchange_worker_rejects_malformed_public_items():
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker_invalid_items",
+    )
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"items": [
+                {"question_id": "bad", "title": "Invalid ID", "link": "https://stackoverflow.com/q/1", "creation_date": 10},
+                {"question_id": 2, "title": "No secure URL", "link": "http://stackoverflow.com/q/2", "creation_date": 20},
+            ]}
+
+    class Session:
+        headers = {}
+        def get(self, url, params, timeout):
+            return Response()
+        def close(self):
+            pass
+
+    worker = module.StackExchangeCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = Session()
+    result = worker.execute({"payload": {"data": {"limit": 10}}})
+    assert result["requested"] == 2
+    assert result["saved"] == 0
+    assert result["max_creation_date"] is None
+    worker.shutdown()

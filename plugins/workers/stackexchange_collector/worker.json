@@ -1,0 +1,11 @@
+{
+  "id": "stackexchange_collector",
+  "name": "Stack Exchange Public Questions Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:StackExchangeCollectorWorker",
+  "enabled": true,
+  "dependencies": [
+    "requests"
+  ]
+}

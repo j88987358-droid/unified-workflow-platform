@@ -9,7 +9,7 @@ on:
     paths:
       - "**.py"
       - "apps_script/**"
-      - "plugins/workers/github_issues_collector/**"
+      - "plugins/workers/github_issues_collector/**"\n      - "plugins/workers/stackexchange_collector/**"\n      - "tests/test_public_source_workers.py"\n      - "platform_core/monitoring/public_source_scheduler_state.py"\n      - "scripts/run_runner_session.py"
       - "tests/**"
       - "requirements*.txt"
       - ".github/workflows/**"
