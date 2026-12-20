@@ -508,8 +508,31 @@ def test_github_issues_incomplete_search_results_use_bounded_exponential_backoff
     assert scheduler.due_sources(start + timedelta(seconds=180)) == ["github_issues"]
 
     state = scheduler.record_pagination_progress(
+        "github_issues", 1, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        incomplete_retry=True, now=start + timedelta(seconds=180),
+    )
+    assert state["github_search_incomplete_attempts"] == 3
+    assert state["retry_after"] == (start + timedelta(seconds=420)).isoformat()
+
+    state = scheduler.record_pagination_progress(
+        "github_issues", 1, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        incomplete_retry=True, now=start + timedelta(seconds=420),
+    )
+    assert state["github_search_incomplete_attempts"] == 4
+    assert state["retry_after"] == (start + timedelta(seconds=900)).isoformat()
+
+    state = scheduler.record_pagination_progress(
+        "github_issues", 1, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        incomplete_retry=True, now=start + timedelta(seconds=900),
+    )
+    assert state["github_search_incomplete_attempts"] == 5
+    assert state["retry_after"] == (start + timedelta(seconds=1800)).isoformat()
+    assert scheduler.due_sources(start + timedelta(seconds=1799)) == []
+    assert scheduler.due_sources(start + timedelta(seconds=1800)) == ["github_issues"]
+
+    state = scheduler.record_pagination_progress(
         "github_issues", 2, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
-        now=start + timedelta(seconds=180),
+        now=start + timedelta(seconds=1800),
     )
     assert state["github_search_incomplete_attempts"] == 0
     assert state["retry_after"] is None
