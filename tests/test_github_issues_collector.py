@@ -340,7 +340,7 @@ def test_github_issues_incomplete_page_persists_continuation_without_cursor_adva
         "page": 1,
         "scan_since": "2026-12-19T09:58:00Z",
         "scan_until": "2026-12-19T10:01:00Z",
-        "incomplete_results": False,
+        "incomplete_results": True,
         "scan_complete": False,
         "total_count": 150,
         "requested": 30,
@@ -352,7 +352,7 @@ def test_github_issues_incomplete_page_persists_continuation_without_cursor_adva
     _record_source_task_outcomes(scheduler, manager, now=due)
     state = scheduler.get("github_issues")
     assert state["last_cursor"] == 1797674300
-    assert state["github_search_page"] == 2
+    assert state["github_search_page"] == 1
     assert state["github_search_since"] == "2026-12-19T09:58:00Z"
     assert state["github_search_until"] == "2026-12-19T10:01:00Z"
     assert state["github_search_max_updated_at"] == 1797674400
@@ -363,7 +363,7 @@ def test_github_issues_incomplete_page_persists_continuation_without_cursor_adva
         scheduler, manager, [source], {"github_issues_collector"}, now=next_due
     )
     next_data = manager.get_task(scheduled_next[0][1])["payload"]["data"]
-    assert next_data["page"] == 2
+    assert next_data["page"] == 1
     assert next_data["since"] == "2026-12-19T09:58:00Z"
     assert next_data["scan_until"] == "2026-12-19T10:01:00Z"
     assert "request_headers" not in next_data
