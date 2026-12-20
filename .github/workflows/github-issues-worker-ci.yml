@@ -1,4 +1,5 @@
 name: GitHub Issues Worker CI
+# Keep this workflow path-triggered so scheduler-state test updates are verified.
 
 on:
   push:
