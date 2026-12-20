@@ -193,11 +193,23 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
 
                 total = int(result.get("total_count") or 0)
                 limit = max(1, int(result.get("requested") or 1))
+                incomplete_results = result.get("incomplete_results") is True
                 needs_more = (
-                    result.get("incomplete_results") is True
+                    incomplete_results
                     or result.get("scan_complete") is False
                 )
-                if needs_more and page >= 10:
+                if incomplete_results and page < 10:
+                    # Search API explicitly warns that its result set may be
+                    # incomplete. Do not advance to the next page: retry this
+                    # exact page/window on the next source interval. Advancing
+                    # here could permanently skip items omitted from this page.
+                    scheduler.record_pagination_progress(
+                        source_id, page, scan_since, scan_until,
+                        max_updated_at_epoch=max_seen,
+                        pending_windows=[current_window] + pending,
+                        task_id=task_id, now=current_time,
+                    )
+                elif needs_more and page >= 10:
                     start = datetime.fromisoformat(scan_since.replace("Z", "+00:00"))
                     end = datetime.fromisoformat(scan_until.replace("Z", "+00:00"))
                     span = (end - start).total_seconds()
