@@ -340,7 +340,7 @@ def test_github_issues_incomplete_page_persists_continuation_without_cursor_adva
         "page": 1,
         "scan_since": "2026-12-19T09:58:00Z",
         "scan_until": "2026-12-19T10:01:00Z",
-        "incomplete_results": True,
+        "incomplete_results": False,
         "scan_complete": False,
         "total_count": 150,
         "requested": 30,
@@ -367,6 +367,66 @@ def test_github_issues_incomplete_page_persists_continuation_without_cursor_adva
     assert next_data["since"] == "2026-12-19T09:58:00Z"
     assert next_data["scan_until"] == "2026-12-19T10:01:00Z"
     assert "request_headers" not in next_data
+
+
+
+def test_github_issues_incomplete_search_results_retry_same_page_without_cursor_advance():
+    from datetime import datetime, timezone
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+    from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
+    from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+    from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    source = {
+        "id": "github_issues",
+        "worker_id": "github_issues_collector",
+        "target_interval_seconds": 60,
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    start = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    original_cursor = 1797674300
+    scheduler.record_success("github_issues", cursor=original_cursor, now=start)
+    due = start.replace(minute=1)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=due
+    )
+    task_id = scheduled[0][1]
+    lifecycle.mark_running(task_id)
+    lifecycle.mark_success(task_id, details={"result": {
+        "page": 2,
+        "scan_since": "2026-12-19T09:58:00Z",
+        "scan_until": "2026-12-19T10:01:00Z",
+        "incomplete_results": True,
+        "scan_complete": False,
+        "total_count": 150,
+        "requested": 30,
+        "max_updated_at_epoch": 1797674400,
+        "request_count": 1,
+        "status_code": 200,
+    }})
+
+    _record_source_task_outcomes(scheduler, manager, now=due)
+    state = scheduler.get("github_issues")
+    assert state["last_cursor"] == original_cursor
+    assert state["github_search_page"] == 2
+    assert state["github_search_since"] == "2026-12-19T09:58:00Z"
+    assert state["github_search_until"] == "2026-12-19T10:01:00Z"
+    assert state["github_search_max_updated_at"] == 1797674400
+    assert state["active_task_id"] is None
+
+    next_due = due.replace(minute=2)
+    scheduled_next = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"github_issues_collector"}, now=next_due
+    )
+    next_data = manager.get_task(scheduled_next[0][1])["payload"]["data"]
+    assert next_data["page"] == 2
+    assert next_data["since"] == "2026-12-19T09:58:00Z"
+    assert next_data["scan_until"] == "2026-12-19T10:01:00Z"
 
 
 def test_github_issues_page_ten_splits_window_without_advancing_cursor():
