@@ -19,7 +19,7 @@ def main():
     if not url or not token:
         raise RuntimeError("Staging Apps Script secrets are required")
     if not re.match(
-        r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$",
+        r"^https://script\.google\.com/macros/(?:s/[^/]+|u/\d+/s/[^/]+)/exec$",
         url,
     ):
         raise RuntimeError("Refusing non-standard Apps Script deployment URL")
