@@ -21,8 +21,11 @@ def main():
         url,
     ):
         raise RuntimeError("Refusing non-standard Apps Script deployment URL")
-    if os.environ.get("UWP_SOURCE_REF") != "refs/heads/work/github-issues-pagination-fix":
-        raise RuntimeError("E2E must run from the isolated GitHub Issues pagination-fix branch")
+    if os.environ.get("UWP_SOURCE_REF") not in {
+        "refs/heads/work/github-issues-pagination-fix",
+        "refs/heads/work/github-issues-worker-p1",
+    }:
+        raise RuntimeError("E2E must run from an isolated GitHub Issues worker branch")
 
     run_id = os.environ.get("GITHUB_RUN_ID", "manual")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
