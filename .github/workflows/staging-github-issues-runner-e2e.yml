@@ -1,0 +1,54 @@
+name: Staging GitHub Issues Runner Integration E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/github-issues-worker-p1
+    paths:
+      - "scripts/run_staging_github_issues_runner_e2e.py"
+      - ".github/workflows/staging-github-issues-runner-e2e.yml"
+
+permissions:
+  contents: read
+
+# Serialize with the real platform runner. The Apps Script global lease is
+# an additional server-enforced guard, not a replacement for Actions queueing.
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  staging-github-issues-runner-e2e:
+    name: Runner registration, scheduling, execution and staging persistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_SOURCE_REF: ${{ github.ref }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout isolated worker feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Verify staging secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
+          test -n "$GOOGLE_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+      - name: Compile integration probe
+        run: python -m py_compile scripts/run_staging_github_issues_runner_e2e.py
+      - name: Run bounded staging runner integration E2E
+        run: python scripts/run_staging_github_issues_runner_e2e.py
