@@ -208,6 +208,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                         max_updated_at_epoch=max_seen,
                         pending_windows=[current_window] + pending,
                         task_id=task_id, now=current_time,
+                        incomplete_retry=True,
                     )
                 elif needs_more and page >= 10:
                     start = datetime.fromisoformat(scan_since.replace("Z", "+00:00"))

@@ -31,6 +31,7 @@ class PublicSourceSchedulerState:
         "github_search_until": None,
         "github_search_max_updated_at": None,
         "github_search_pending_windows": [],
+        "github_search_incomplete_attempts": 0,
         "updated_at": None,
     }
 
@@ -227,6 +228,7 @@ class PublicSourceSchedulerState:
     def record_pagination_progress(
         self, source_id, next_page, scan_since, scan_until,
         max_updated_at_epoch=None, pending_windows=None, task_id=None, now=None,
+        incomplete_retry=False,
     ):
         """Persist one Search API page/window and its bounded continuation."""
         if type(next_page) is not int or next_page < 1 or next_page > 10:
@@ -249,6 +251,11 @@ class PublicSourceSchedulerState:
             interval = item.get("target_interval_seconds")
             if type(interval) is not int or interval < 1:
                 raise ValueError(f"source {source_id!r} has no valid configured interval")
+            attempts = (
+                int(item.get("github_search_incomplete_attempts") or 0) + 1
+                if incomplete_retry else 0
+            )
+            retry_delay = min(interval * (2 ** (attempts - 1)), 900) if attempts else 0
             item.update({
                 "github_search_page": next_page,
                 "github_search_since": scan_since,
@@ -261,10 +268,14 @@ class PublicSourceSchedulerState:
                     pending_windows if pending_windows is not None
                     else item.get("github_search_pending_windows", [])
                 ),
+                "github_search_incomplete_attempts": attempts,
                 "last_success_at": timestamp,
                 "next_due_at": (
                     datetime.fromisoformat(timestamp) + timedelta(seconds=interval)
                 ).isoformat(),
+                "retry_after": (
+                    datetime.fromisoformat(timestamp) + timedelta(seconds=retry_delay)
+                ).isoformat() if attempts else None,
                 "last_poll_status": 200,
                 "last_request_count": 1,
                 "last_task_id": task_id or item.get("active_task_id") or item.get("last_task_id"),

@@ -476,3 +476,40 @@ def test_github_issues_page_ten_splits_window_without_advancing_cursor():
     assert state["github_search_since"] == state["github_search_pending_windows"][0]["since"]
     assert state["github_search_until"] == state["github_search_pending_windows"][0]["until"]
     assert len(state["github_search_pending_windows"]) == 2
+
+
+def test_github_issues_incomplete_search_results_use_bounded_exponential_backoff():
+    from datetime import datetime, timezone, timedelta
+    from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    start = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    scheduler.register_sources([{
+        "id": "github_issues", "enabled": True, "target_interval_seconds": 60,
+    }])
+
+    state = scheduler.record_pagination_progress(
+        "github_issues", 1, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        incomplete_retry=True, now=start,
+    )
+    assert state["github_search_incomplete_attempts"] == 1
+    assert state["retry_after"] == (start + timedelta(seconds=60)).isoformat()
+    assert scheduler.due_sources(start + timedelta(seconds=59)) == []
+    assert scheduler.due_sources(start + timedelta(seconds=60)) == ["github_issues"]
+
+    state = scheduler.record_pagination_progress(
+        "github_issues", 1, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        incomplete_retry=True, now=start + timedelta(seconds=60),
+    )
+    assert state["github_search_incomplete_attempts"] == 2
+    assert state["retry_after"] == (start + timedelta(seconds=180)).isoformat()
+    assert scheduler.due_sources(start + timedelta(seconds=179)) == []
+    assert scheduler.due_sources(start + timedelta(seconds=180)) == ["github_issues"]
+
+    state = scheduler.record_pagination_progress(
+        "github_issues", 2, "2026-12-19T09:00:00Z", "2026-12-19T10:00:00Z",
+        now=start + timedelta(seconds=180),
+    )
+    assert state["github_search_incomplete_attempts"] == 0
+    assert state["retry_after"] is None
