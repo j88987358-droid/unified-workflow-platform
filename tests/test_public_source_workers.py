@@ -544,6 +544,9 @@ def test_stackexchange_worker_collects_public_questions_with_one_request(monkeyp
     captured = {}
 
     class Response:
+        status_code = 200
+        headers = {}
+
         def raise_for_status(self):
             return None
 
@@ -620,6 +623,9 @@ def test_stackexchange_worker_rejects_malformed_public_items():
     )
 
     class Response:
+        status_code = 200
+        headers = {}
+
         def raise_for_status(self):
             return None
 
