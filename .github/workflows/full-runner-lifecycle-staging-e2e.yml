@@ -1,0 +1,58 @@
+name: Full Runner Lifecycle Staging E2E
+
+on:
+  push:
+    branches:
+      - work/full-runner-lifecycle-staging-e2e
+    paths:
+      - "scripts/run_staging_combined_sources_e2e.py"
+      - ".github/workflows/full-runner-lifecycle-staging-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  staging-combined-source-validation:
+    name: Sequential public-source validation on lifecycle branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_SOURCE_REF: ${{ github.ref }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout isolated lifecycle feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install staging dependencies
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Validate staging-only configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
+          test -n "$GOOGLE_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+          case "$GOOGLE_APPS_SCRIPT_URL" in
+            https://script.google.com/macros/*/exec|https://script.google.com/macros/u/*/s/*/exec|https://script.google.com/a/macros/*/*/exec) ;;
+            *) echo "::error::Unsupported Apps Script deployment URL"; exit 1 ;;
+          esac
+          echo "storage_target=STAGING"
+          echo "source_ref=$UWP_SOURCE_REF"
+      - name: Compile staging probe
+        run: python -m py_compile scripts/run_staging_combined_sources_e2e.py
+      - name: Execute sequential public-source staging probe
+        run: python scripts/run_staging_combined_sources_e2e.py
