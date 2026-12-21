@@ -66,6 +66,7 @@ jobs:
           python -m py_compile plugins/workers/stackexchange_collector/worker.py
           python -m py_compile scripts/run_runner_session.py
           python -m py_compile scripts/run_staging_github_issues_e2e.py
+          python -m py_compile scripts/run_staging_stackexchange_e2e.py
 
   full-python-suite:
     name: Full platform regression suite
