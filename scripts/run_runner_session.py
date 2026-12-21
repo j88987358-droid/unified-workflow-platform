@@ -180,7 +180,15 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
         status = task.get("status")
         if status == "SUCCESS":
             result = task.get("result") or {}
-            if result.get("not_modified") is True:
+            if source_id == "stack_exchange" and result.get("poll_status") == "RATE_LIMITED":
+                scheduler.record_failure(
+                    source_id,
+                    "Stack Exchange API rate limited the poll (HTTP 429)",
+                    retry_after_seconds=max(0, int(result.get("backoff_seconds") or 0)),
+                    task_id=task_id,
+                    now=current_time,
+                )
+            elif result.get("not_modified") is True:
                 scheduler.record_not_modified(source_id, now=current_time)
             elif source_id == "github_issues":
                 page = int(result.get("page") or 1)
