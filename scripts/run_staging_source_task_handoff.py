@@ -85,18 +85,22 @@ def main():
 
         if phase == "parent":
             task_state = storage.get(task_key) or {"tasks": {}, "idempotency": {}}
-            if task_state.get("tasks") or task_state.get("idempotency"):
-                raise RuntimeError("Staging task queue is not empty; refusing to overwrite existing task data")
+            if not isinstance(task_state, dict) or not isinstance(task_state.get("tasks", {}), dict):
+                raise RuntimeError("Staging task queue has an invalid structure")
             scheduler_state = storage.get(scheduler_key) or {}
             if not isinstance(scheduler_state, dict):
                 raise RuntimeError("Staging scheduler state is not a dictionary")
+            original_source_state = scheduler_state.get(SOURCE_ID)
+            if original_source_state and original_source_state.get("active_task_id"):
+                raise RuntimeError(
+                    "GitHub Issues already has an active scheduler task; refusing to interfere"
+                )
             record = {
                 "probe_id": probe_id,
                 "parent_run_id": run_id,
                 "parent_generation": (runtime.session_manager.get_state() or {}).get("generation"),
                 "phase": "parent_preparing",
-                "original_task_state": task_state,
-                "original_scheduler_state": scheduler_state,
+                "original_source_state": original_source_state,
                 "source_id": SOURCE_ID,
             }
             storage.fenced_atomic_update(
@@ -136,6 +140,18 @@ def main():
         )
 
         if phase == "parent":
+            # Make only this source immediately due, preserving every other
+            # source and refusing to replace an active GitHub Issues task.
+            def make_probe_due(current):
+                state = current if isinstance(current, dict) else {}
+                item = dict(state.get(SOURCE_ID) or {})
+                if item.get("active_task_id"):
+                    raise RuntimeError("GitHub Issues acquired an active task before probe scheduling")
+                item["next_due_at"] = None
+                item["retry_after"] = None
+                state[SOURCE_ID] = item
+                return state
+            storage.fenced_atomic_update(scheduler_key, make_probe_due, owner, fencing_token)
             source_scheduler.register_sources([source])
             scheduled = _schedule_due_source_tasks(
                 source_scheduler, runtime.task_manager, [source], {WORKER_ID}
@@ -214,9 +230,23 @@ def main():
         if final_scheduler.get("last_task_id") != task_id or final_scheduler.get("active_task_id") is not None:
             raise RuntimeError("Successor did not reconcile scheduler state after task completion")
 
-        # Restore the exact staging state captured by the parent; do not leave probe data behind.
-        _fenced_replace(storage, task_key, record["original_task_state"], owner, fencing_token)
-        _fenced_replace(storage, scheduler_key, record["original_scheduler_state"], owner, fencing_token)
+        # Remove only this probe task and restore only its source scheduler entry.
+        # All pre-existing tasks and all other source states remain untouched.
+        if not runtime.task_manager.delete_task(task_id):
+            raise RuntimeError("Could not remove the completed staging probe task")
+
+        def restore_probe_source(current):
+            state = current if isinstance(current, dict) else {}
+            original = record.get("original_source_state")
+            if original is None:
+                state.pop(SOURCE_ID, None)
+            else:
+                state[SOURCE_ID] = original
+            return state
+
+        storage.fenced_atomic_update(
+            scheduler_key, restore_probe_source, owner, fencing_token
+        )
         storage.fenced_atomic_update(record_key, lambda _current: None, owner, fencing_token)
         print("staging_source_task_handoff_successor_status=PASS")
         print(f"staging_source_task_handoff_task_id={task_id}")
