@@ -74,3 +74,45 @@ def test_stackexchange_runner_schedules_one_bounded_request_and_honors_provider_
     assert state["retry_after"] == (completed_at + timedelta(seconds=300)).isoformat()
     assert scheduler.due_sources(completed_at + timedelta(seconds=299)) == []
     assert scheduler.due_sources(completed_at + timedelta(seconds=300)) == ["stack_exchange"]
+
+
+def test_stackexchange_rate_limited_poll_persists_failure_and_provider_retry_delay():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = FakeTaskManager()
+    source = {
+        "id": "stack_exchange",
+        "worker_id": "stackexchange_collector",
+        "enabled": True,
+        "target_interval_seconds": 120,
+        "max_items_per_poll": 30,
+        "site": "stackoverflow",
+        "query": "automation workflow",
+        "tags": [],
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"stackexchange_collector"}, now=now
+    )
+    task_id = scheduled[0][1]
+    manager.tasks[task_id]["status"] = "SUCCESS"
+    manager.tasks[task_id]["result"] = {
+        "source": "stack_exchange",
+        "saved": 0,
+        "request_count": 1,
+        "poll_status": "RATE_LIMITED",
+        "http_status": 429,
+        "backoff_seconds": 300,
+    }
+
+    completed_at = now + timedelta(seconds=1)
+    _record_source_task_outcomes(scheduler, manager, now=completed_at)
+    state = scheduler.get("stack_exchange")
+    assert state["last_success_at"] is None
+    assert state["consecutive_failures"] == 1
+    assert state["last_error"] == "Stack Exchange API rate limited the poll (HTTP 429)"
+    assert state["retry_after"] == (completed_at + timedelta(seconds=300)).isoformat()
+    assert scheduler.due_sources(completed_at + timedelta(seconds=299)) == []
+    assert scheduler.due_sources(completed_at + timedelta(seconds=300)) == ["stack_exchange"]
