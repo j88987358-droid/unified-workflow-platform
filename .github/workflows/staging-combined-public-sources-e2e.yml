@@ -1,0 +1,52 @@
+name: Staging Combined Public Sources Sequential E2E
+
+on:
+  push:
+    branches:
+      - work/stackexchange-worker-p1
+    paths:
+      - "scripts/run_staging_combined_sources_e2e.py"
+      - ".github/workflows/staging-combined-public-sources-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  staging-combined-public-sources-e2e:
+    name: Sequential GitHub Issues and Stack Exchange staging collection
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_SOURCE_REF: ${{ github.ref }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout isolated source feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Verify staging secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
+          test -n "$GOOGLE_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+      - name: Compile combined staging probe
+        run: python -m py_compile scripts/run_staging_combined_sources_e2e.py
+      - name: Run sequential combined-source staging E2E
+        run: python scripts/run_staging_combined_sources_e2e.py
