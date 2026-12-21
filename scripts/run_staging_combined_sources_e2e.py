@@ -25,8 +25,12 @@ def main():
         url,
     ):
         raise RuntimeError("Refusing non-standard Apps Script deployment URL")
-    if os.environ.get("UWP_SOURCE_REF") != "refs/heads/work/stackexchange-worker-p1":
-        raise RuntimeError("Combined source E2E must run from Stack Exchange feature branch")
+    allowed_refs = {
+        "refs/heads/work/stackexchange-worker-p1",
+        "refs/heads/work/full-runner-lifecycle-staging-e2e",
+    }
+    if os.environ.get("UWP_SOURCE_REF") not in allowed_refs:
+        raise RuntimeError("Combined source E2E must run from an approved isolated feature branch")
 
     run_id = os.environ.get("GITHUB_RUN_ID", "manual")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
