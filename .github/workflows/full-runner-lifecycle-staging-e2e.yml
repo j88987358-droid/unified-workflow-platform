@@ -57,3 +57,58 @@ jobs:
         run: python -m py_compile scripts/run_staging_combined_sources_e2e.py scripts/run_staging_source_task_handoff.py
       - name: Execute sequential public-source staging probe
         run: python scripts/run_staging_combined_sources_e2e.py
+
+  source-task-handoff-parent:
+    name: Persist a real public-source task for successor
+    needs: staging-combined-source-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      UWP_STORAGE_MODE: production
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_HANDOFF_PHASE: parent
+      UWP_HANDOFF_PROBE_ID: source-task-${{ github.run_id }}
+      GITHUB_REF: ${{ github.ref }}
+    steps:
+      - name: Checkout isolated lifecycle feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install staging dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Persist source task and release parent runner
+        run: python scripts/run_staging_source_task_handoff.py
+
+  source-task-handoff-successor:
+    name: Restore and execute source task on a fresh runner
+    needs: source-task-handoff-parent
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      UWP_STORAGE_MODE: production
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_HANDOFF_PHASE: successor
+      UWP_HANDOFF_PROBE_ID: source-task-${{ github.run_id }}
+      UWP_HANDOFF_PARENT_RUN_ID: ${{ github.run_id }}
+      GITHUB_REF: ${{ github.ref }}
+    steps:
+      - name: Checkout isolated lifecycle feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install staging dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Restore, execute, and clean up persisted source task
+        run: python scripts/run_staging_source_task_handoff.py
