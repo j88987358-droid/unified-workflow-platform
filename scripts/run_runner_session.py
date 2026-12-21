@@ -97,6 +97,15 @@ def _schedule_due_source_tasks(
     current = now or datetime.now(timezone.utc)
     minute_bucket = current.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
     due_ids = set(scheduler.due_sources(current))
+    # A source poll is a network request. Do not enqueue another source while
+    # any previously scheduled source task is still pending/running/retrying.
+    for state in scheduler.get_all().values():
+        active_id = state.get("active_task_id")
+        if not active_id:
+            continue
+        active_task = task_manager.get_task(active_id)
+        if active_task and active_task.get("status") in {"PENDING", "RUNNING", "RETRY"}:
+            return []
     created = []
     for source in sources:
         source_id = source["id"]
@@ -163,6 +172,9 @@ def _schedule_due_source_tasks(
         )
         scheduler.record_task_scheduled(source_id, task["task_id"])
         created.append((source_id, task["task_id"]))
+        # Exactly one source task per scheduler cycle; the next source is
+        # considered only after this task has completed and been reconciled.
+        break
     return created
 
 
