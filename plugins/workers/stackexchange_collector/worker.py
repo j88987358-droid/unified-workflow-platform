@@ -76,6 +76,54 @@ class StackExchangeCollectorWorker(BaseWorker):
             params=params,
             timeout=(10, 30),
         )
+        if response.status_code == 429:
+            # Treat rate limiting as a handled poll outcome so the runner can
+            # persist the provider's requested delay instead of losing it in
+            # a generic task exception.
+            payload = {}
+            try:
+                candidate = response.json()
+                if isinstance(candidate, dict):
+                    payload = candidate
+            except (ValueError, requests.exceptions.JSONDecodeError):
+                pass
+            provider_backoff = payload.get("backoff")
+            if type(provider_backoff) is not int or provider_backoff < 0:
+                provider_backoff = 0
+            retry_after = 0
+            retry_header = response.headers.get("Retry-After")
+            if retry_header:
+                try:
+                    retry_after = max(0, int(retry_header.strip()))
+                except (TypeError, ValueError):
+                    try:
+                        from email.utils import parsedate_to_datetime
+                        retry_at = parsedate_to_datetime(retry_header)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        retry_after = max(
+                            0,
+                            int((retry_at - datetime.now(timezone.utc)).total_seconds()),
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        retry_after = 0
+            return {
+                "source": "stack_exchange",
+                "site": site,
+                "query": query,
+                "requested": 0,
+                "saved": 0,
+                "inserted_count": 0,
+                "duplicate_count": 0,
+                "sample_record": None,
+                "max_creation_date": None,
+                "backoff_seconds": max(provider_backoff, retry_after),
+                "quota_remaining": payload.get("quota_remaining"),
+                "quota_max": payload.get("quota_max"),
+                "request_count": 1,
+                "poll_status": "RATE_LIMITED",
+                "http_status": 429,
+            }
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
