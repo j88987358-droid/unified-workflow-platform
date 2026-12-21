@@ -644,3 +644,76 @@ def test_stackexchange_worker_rejects_malformed_public_items():
     assert result["saved"] == 0
     assert result["max_creation_date"] is None
     worker.shutdown()
+
+
+def test_stackexchange_worker_returns_provider_backoff_for_http_429(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker_http_429_backoff",
+    )
+
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": "180"}
+
+        def json(self):
+            return {"backoff": 120, "quota_remaining": 0, "quota_max": 10000}
+
+        def raise_for_status(self):
+            raise AssertionError("429 should be returned as a scheduler outcome")
+
+    class Session:
+        headers = {}
+        def get(self, url, params, timeout):
+            return Response()
+        def close(self):
+            pass
+
+    worker = module.StackExchangeCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = Session()
+
+    result = worker.execute({"payload": {"data": {"limit": 5}}})
+
+    assert result["poll_status"] == "RATE_LIMITED"
+    assert result["http_status"] == 429
+    assert result["request_count"] == 1
+    assert result["saved"] == 0
+    assert result["backoff_seconds"] == 180
+    assert result["quota_remaining"] == 0
+    worker.shutdown()
+
+
+def test_stackexchange_worker_uses_json_backoff_when_retry_after_is_missing():
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker_http_429_json_backoff",
+    )
+
+    class Response:
+        status_code = 429
+        headers = {}
+
+        def json(self):
+            return {"backoff": 240}
+
+        def raise_for_status(self):
+            raise AssertionError("429 should be returned as a scheduler outcome")
+
+    class Session:
+        headers = {}
+        def get(self, url, params, timeout):
+            return Response()
+        def close(self):
+            pass
+
+    worker = module.StackExchangeCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = Session()
+
+    result = worker.execute({"payload": {"data": {"limit": 5}}})
+
+    assert result["poll_status"] == "RATE_LIMITED"
+    assert result["backoff_seconds"] == 240
+    assert result["request_count"] == 1
+    worker.shutdown()
