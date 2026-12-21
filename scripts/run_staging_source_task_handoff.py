@@ -25,7 +25,7 @@ def _require_staging():
     url = os.environ.get("GOOGLE_APPS_SCRIPT_URL", "").strip()
     token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
     if not url or not token or not re.match(
-        r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$", url
+        r"^https://script\.google\.com/macros/(?:s/[^/]+|u/\d+/s/[^/]+)/exec$", url
     ):
         raise RuntimeError("Valid staging Apps Script credentials are required")
 
@@ -93,6 +93,7 @@ def main():
             record = {
                 "probe_id": probe_id,
                 "parent_run_id": run_id,
+                "parent_generation": (runtime.session_manager.get_state() or {}).get("generation"),
                 "phase": "parent_preparing",
                 "original_task_state": task_state,
                 "original_scheduler_state": scheduler_state,
@@ -188,7 +189,7 @@ def main():
         session = runtime.session_manager.get_state() or {}
         checkpoint = session.get("checkpoint") or {}
         if (
-            session.get("generation") != 2
+            session.get("generation") != int(record.get("parent_generation") or 0) + 1
             or checkpoint.get("handoff_type") != "public_source_task"
             or checkpoint.get("task_id") != task_id
             or checkpoint.get("task_payload") != task.get("payload")
@@ -220,7 +221,7 @@ def main():
         print("staging_source_task_handoff_successor_status=PASS")
         print(f"staging_source_task_handoff_task_id={task_id}")
         print("staging_source_task_handoff_checkpoint_restored=true")
-        print("staging_source_task_handoff_generation=2")
+        print("staging_source_task_handoff_generation_validated=true")
         print("staging_source_task_handoff_source_task_executed=true")
         print(f"staging_source_task_handoff_requests={result.get('request_count')}")
         print(f"staging_source_task_handoff_saved={result.get('saved')}")
