@@ -116,3 +116,72 @@ def test_stackexchange_rate_limited_poll_persists_failure_and_provider_retry_del
     assert state["retry_after"] == (completed_at + timedelta(seconds=300)).isoformat()
     assert scheduler.due_sources(completed_at + timedelta(seconds=299)) == []
     assert scheduler.due_sources(completed_at + timedelta(seconds=300)) == ["stack_exchange"]
+
+
+def test_shared_scheduler_never_queues_two_source_requests_concurrently():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = FakeTaskManager()
+    sources = [
+        {
+            "id": "github_issues",
+            "worker_id": "github_issues_collector",
+            "enabled": True,
+            "target_interval_seconds": 60,
+            "max_items_per_poll": 20,
+            "query": "automation",
+            "overlap_window_seconds": 120,
+        },
+        {
+            "id": "stack_exchange",
+            "worker_id": "stackexchange_collector",
+            "enabled": True,
+            "target_interval_seconds": 120,
+            "max_items_per_poll": 30,
+            "site": "stackoverflow",
+            "query": "automation workflow",
+            "tags": [],
+            "overlap_window_seconds": 120,
+        },
+    ]
+    scheduler.register_sources(sources)
+    registered = {"github_issues_collector", "stackexchange_collector"}
+    now = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+
+    first = _schedule_due_source_tasks(scheduler, manager, sources, registered, now=now)
+    assert len(first) == 1
+    assert first[0][0] == "github_issues"
+    assert len(manager.tasks) == 1
+
+    # A second scheduler cycle cannot queue Stack Exchange while the first
+    # source task remains pending.
+    second = _schedule_due_source_tasks(
+        scheduler, manager, sources, registered, now=now + timedelta(seconds=1)
+    )
+    assert second == []
+    assert len(manager.tasks) == 1
+
+    first_task_id = first[0][1]
+    manager.tasks[first_task_id]["status"] = "SUCCESS"
+    manager.tasks[first_task_id]["result"] = {
+        "source": "github_issues",
+        "saved": 1,
+        "max_updated_at_epoch": int(now.timestamp()),
+        "request_count": 1,
+        "page": 1,
+        "scan_since": "2026-12-19T10:00:00Z",
+        "scan_until": "2026-12-20T10:00:00Z",
+        "total_count": 1,
+        "incomplete_results": False,
+    }
+    _record_source_task_outcomes(
+        scheduler, manager, now=now + timedelta(seconds=2)
+    )
+
+    # Once the previous task is reconciled, exactly one next source may queue.
+    third = _schedule_due_source_tasks(
+        scheduler, manager, sources, registered, now=now + timedelta(seconds=3)
+    )
+    assert len(third) == 1
+    assert third[0][0] == "stack_exchange"
+    assert len(manager.tasks) == 2
