@@ -63,7 +63,12 @@
       "mode": "poll",
       "target_interval_seconds": 120,
       "incremental_parameter": "fromdate",
-      "scope": "selected_sites_and_relevant_tags",
+      "scope": "single_site_bounded_search_with_relevant_tags",
+      "site": "stackoverflow",
+      "query": "automation workflow manual process",
+      "tags": ["automation", "workflow"],
+      "max_items_per_poll": 30,
+      "overlap_window_seconds": 120,
       "auth": "optional_api_key",
       "notes": "Respect API quota, cache/throttle rules and backoff; actual cadence may be lengthened automatically.",
       "request_policy": {

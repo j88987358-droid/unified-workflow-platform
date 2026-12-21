@@ -152,12 +152,17 @@ class PublicSourceSchedulerState:
     def record_success(
         self, source_id, cursor=None, now=None, etag=None,
         last_modified=None, status_code=200, request_count=1, task_id=None,
+        retry_after_seconds=None,
     ):
         timestamp = self._iso(now or self.clock())
         if type(request_count) is not int or request_count < 0:
             raise ValueError("request_count must be a non-negative integer")
         if type(status_code) is not int or status_code < 100 or status_code > 599:
             raise ValueError("status_code must be a valid HTTP status")
+        if retry_after_seconds is not None and (
+            type(retry_after_seconds) is not int or retry_after_seconds < 0
+        ):
+            raise ValueError("retry_after_seconds must be a non-negative integer")
 
         def apply(current):
             state = current if isinstance(current, dict) else {}
@@ -182,7 +187,10 @@ class PublicSourceSchedulerState:
                 "active_task_id": None,
                 "last_error": None,
                 "consecutive_failures": 0,
-                "retry_after": None,
+                "retry_after": (
+                    datetime.fromisoformat(timestamp)
+                    + timedelta(seconds=max(interval, retry_after_seconds))
+                ).isoformat() if retry_after_seconds is not None else None,
                 "updated_at": timestamp,
             })
             state[source_id] = item

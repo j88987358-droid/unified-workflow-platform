@@ -1,0 +1,76 @@
+"""Runner scheduler integration tests for the Stack Exchange collector."""
+from datetime import datetime, timedelta, timezone
+
+from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
+from platform_core.storage.memory_storage import InMemoryStorage
+from scripts.run_runner_session import _record_source_task_outcomes, _schedule_due_source_tasks
+
+
+class FakeTaskManager:
+    def __init__(self):
+        self.tasks = {}
+
+    def create_task(self, task_type, payload, priority, idempotency_key):
+        task_id = f"task-{len(self.tasks) + 1}"
+        task = {
+            "task_id": task_id,
+            "task_type": task_type,
+            "payload": payload,
+            "status": "PENDING",
+            "idempotency_key": idempotency_key,
+        }
+        self.tasks[task_id] = task
+        return task
+
+    def get_task(self, task_id):
+        return self.tasks.get(task_id)
+
+
+def test_stackexchange_runner_schedules_one_bounded_request_and_honors_provider_backoff():
+    storage = InMemoryStorage()
+    scheduler = PublicSourceSchedulerState(storage)
+    manager = FakeTaskManager()
+    source = {
+        "id": "stack_exchange",
+        "worker_id": "stackexchange_collector",
+        "enabled": True,
+        "target_interval_seconds": 120,
+        "max_items_per_poll": 30,
+        "site": "stackoverflow",
+        "query": "automation workflow",
+        "tags": ["automation", "workflow"],
+        "overlap_window_seconds": 120,
+    }
+    scheduler.register_sources([source])
+    now = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"stackexchange_collector"}, now=now
+    )
+    assert len(scheduled) == 1
+    task_id = scheduled[0][1]
+    payload = manager.get_task(task_id)["payload"]["data"]
+    assert payload == {
+        "limit": 30,
+        "site": "stackoverflow",
+        "query": "automation workflow",
+        "tags": ["automation", "workflow"],
+    }
+
+    manager.tasks[task_id]["status"] = "SUCCESS"
+    manager.tasks[task_id]["result"] = {
+        "source": "stack_exchange",
+        "saved": 3,
+        "max_creation_date": int(now.timestamp()) - 60,
+        "backoff_seconds": 300,
+        "quota_remaining": 9000,
+        "request_count": 1,
+    }
+    completed_at = now + timedelta(seconds=1)
+    _record_source_task_outcomes(scheduler, manager, now=completed_at)
+    state = scheduler.get("stack_exchange")
+    assert state["last_cursor"] == int(now.timestamp()) - 60
+    assert state["last_request_count"] == 1
+    assert state["retry_after"] == (completed_at + timedelta(seconds=300)).isoformat()
+    assert scheduler.due_sources(completed_at + timedelta(seconds=299)) == []
+    assert scheduler.due_sources(completed_at + timedelta(seconds=300)) == ["stack_exchange"]

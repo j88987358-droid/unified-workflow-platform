@@ -113,6 +113,10 @@ def _schedule_due_source_tasks(
         }
         if source_id == "hacker_news":
             payload_data["query"] = source.get("query", "automation")
+        elif source_id == "stack_exchange":
+            payload_data["site"] = source.get("site", "stackoverflow")
+            payload_data["query"] = source.get("query", "automation workflow manual process")
+            payload_data["tags"] = source.get("tags", [])
         elif source_id == "github_issues":
             payload_data["query"] = source.get(
                 "query",
@@ -265,11 +269,12 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                         now=current_time,
                     )
             else:
-                cursor = (
-                    result.get("max_updated_at_epoch")
-                    if source_id == "github_issues"
-                    else result.get("max_created_at_i")
-                )
+                if source_id == "github_issues":
+                    cursor = result.get("max_updated_at_epoch")
+                elif source_id == "stack_exchange":
+                    cursor = result.get("max_creation_date")
+                else:
+                    cursor = result.get("max_created_at_i")
                 scheduler.record_success(
                     source_id,
                     cursor=cursor,
@@ -279,6 +284,10 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                     request_count=int(result.get("request_count", 1)),
                     task_id=task_id,
                     now=current_time,
+                    retry_after_seconds=(
+                        max(0, int(result.get("backoff_seconds") or 0))
+                        if source_id == "stack_exchange" else None
+                    ),
                 )
         elif status in {"FAILED", "DEAD_LETTER"}:
             history = task.get("history") or []
