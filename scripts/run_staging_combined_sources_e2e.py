@@ -1,4 +1,5 @@
 """Staging E2E for one-at-a-time GitHub Issues + Stack Exchange source polling."""
+# Integration-branch guard permits this isolated lifecycle staging validation.
 import json
 import os
 import re
