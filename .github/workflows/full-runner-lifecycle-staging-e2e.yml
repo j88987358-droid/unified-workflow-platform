@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: unified-workflow-platform-single-runner
@@ -71,6 +72,7 @@ jobs:
       UWP_HANDOFF_PHASE: parent
       UWP_HANDOFF_PROBE_ID: source-task-${{ github.run_id }}
       GITHUB_REF: ${{ github.ref }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout isolated lifecycle feature branch
         uses: actions/checkout@v4
