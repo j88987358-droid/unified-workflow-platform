@@ -18,7 +18,8 @@ WORKER_ID = "github_issues_collector"
 
 
 def _require_staging():
-    if os.environ.get("GITHUB_REF") != f"refs/heads/{BRANCH}":
+    source_ref = os.environ.get("UWP_SOURCE_REF") or os.environ.get("GITHUB_REF")
+    if source_ref != f"refs/heads/{BRANCH}":
         raise RuntimeError("Source-task handoff E2E is restricted to its isolated staging branch")
     if os.environ.get("UWP_STORAGE_MODE") != "production":
         raise RuntimeError("Shared Apps Script staging storage is required")
@@ -190,7 +191,7 @@ def main():
             registrar = None
             runtime.shutdown()
             initialized = False
-            print("staging_source_task_handoff_successor_dispatch=WORKFLOW_DEPENDENCY")
+            print("staging_source_task_handoff_successor_dispatch=EXTERNAL_WORKFLOW")
             completed = True
             return
 
