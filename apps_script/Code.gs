@@ -20,6 +20,16 @@ function doPost(e) {
       return json_({ success: false, error: 'UNAUTHORIZED' });
     }
 
+    // Health checks must not wait behind the shared mutation lock. They do
+    // validate the configured spreadsheet and access permissions, but do not
+    // read or mutate platform state.
+    if (action === 'ping') {
+      var healthSpreadsheetId = props.getProperty('UWP_SPREADSHEET_ID');
+      if (!healthSpreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
+      SpreadsheetApp.openById(healthSpreadsheetId);
+      return json_({ success: true, status: 'CONNECTED' });
+    }
+
     lock.waitLock(30000);
     lockWaitMs = Date.now() - requestStartedAt;
     var dispatchStartedAt = Date.now();
