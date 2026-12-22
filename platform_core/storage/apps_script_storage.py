@@ -193,7 +193,10 @@ class AppsScriptStorage:
 
     def health_check(self):
         result = self._request("ping")
-        return result.get("status") == "CONNECTED"
+        status = result.get("status")
+        if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+            print(f"Apps Script ping status={status if isinstance(status, str) else '<missing>'}")
+        return status == "CONNECTED"
 
     # Execution Lease operations
 
