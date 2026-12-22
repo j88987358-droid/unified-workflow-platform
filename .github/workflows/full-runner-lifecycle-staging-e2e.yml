@@ -7,6 +7,7 @@ on:
     paths:
       - "scripts/run_staging_combined_sources_e2e.py"
       - "scripts/run_staging_source_task_handoff.py"
+      - "apps_script/Code.gs"
       - ".github/workflows/full-runner-lifecycle-staging-e2e.yml"
   workflow_dispatch:
 
