@@ -1,0 +1,71 @@
+name: Staging Source Task Handoff Dispatcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Internal staging handoff phase"
+        required: true
+        type: choice
+        options:
+          - parent
+          - successor
+      probe_id:
+        description: "Parent-generated staging probe ID"
+        required: false
+        type: string
+      parent_run_id:
+        description: "Parent GitHub Actions run ID"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  staging-source-task-handoff:
+    name: Execute staging source-task handoff phase
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      UWP_STORAGE_MODE: production
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_HANDOFF_PHASE: ${{ inputs.phase }}
+      UWP_HANDOFF_PROBE_ID: ${{ inputs.probe_id }}
+      UWP_HANDOFF_PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout selected isolated feature ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install staging dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Validate staging-only configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/work/full-runner-lifecycle-staging-e2e" || { echo "::error::Select the isolated lifecycle branch in the Run workflow branch selector"; exit 1; }
+          test "${UWP_STORAGE_MODE}" = "production"
+          test -n "${GOOGLE_APPS_SCRIPT_URL}"
+          test -n "${GOOGLE_APPS_SCRIPT_TOKEN}"
+          case "${GOOGLE_APPS_SCRIPT_URL}" in
+            https://script.google.com/macros/*/exec|https://script.google.com/macros/u/*/s/*/exec) ;;
+            *) echo "::error::Unsupported Apps Script staging URL"; exit 1 ;;
+          esac
+          echo "storage_target=STAGING"
+          echo "handoff_phase=${UWP_HANDOFF_PHASE}"
+      - name: Execute source-task handoff phase
+        run: python scripts/run_staging_source_task_handoff.py
