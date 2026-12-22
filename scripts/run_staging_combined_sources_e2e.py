@@ -79,6 +79,19 @@ def main():
             for status in ("PENDING", "RETRY", "RUNNING")
         }
         if any(queue_counts.values()):
+            # Read-only diagnostics: expose task identity/type/timestamps only.
+            # Never print payloads or mutate/clear pre-existing queue entries.
+            blocked_tasks = []
+            for status in ("PENDING", "RETRY", "RUNNING"):
+                for task in runtime.task_manager.list_tasks(status=status):
+                    blocked_tasks.append({
+                        "task_id": task.get("task_id"),
+                        "task_type": task.get("task_type"),
+                        "status": task.get("status"),
+                        "created_at": task.get("created_at"),
+                        "updated_at": task.get("updated_at"),
+                    })
+            print(f"staging_combined_sources_e2e_existing_queue_tasks={json.dumps(blocked_tasks, sort_keys=True)}")
             raise RuntimeError(f"Staging runner probe requires an idle task queue: {queue_counts}")
 
         lease = runtime.runner_lease_manager
