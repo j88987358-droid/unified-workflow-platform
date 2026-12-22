@@ -191,7 +191,7 @@ def main():
             registrar = None
             runtime.shutdown()
             initialized = False
-            print("staging_source_task_handoff_successor_dispatch=EXTERNAL_WORKFLOW")
+            _dispatch_successor(probe_id, run_id)
             completed = True
             return
 
