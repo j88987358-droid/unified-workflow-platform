@@ -205,13 +205,25 @@ def main():
             raise RuntimeError("Successor scheduler active_task_id does not match the task")
         session = runtime.session_manager.get_state() or {}
         checkpoint = session.get("checkpoint") or {}
-        if (
-            session.get("generation") != int(record.get("parent_generation") or 0) + 1
-            or checkpoint.get("handoff_type") != "public_source_task"
-            or checkpoint.get("task_id") != task_id
-            or checkpoint.get("task_payload") != task.get("payload")
-        ):
-            raise RuntimeError("Successor session did not restore the exact source-task checkpoint")
+        expected_generation = int(record.get("parent_generation") or 0) + 1
+        checkpoint_checks = {
+            "generation": session.get("generation") == expected_generation,
+            "handoff_type": checkpoint.get("handoff_type") == "public_source_task",
+            "task_id": checkpoint.get("task_id") == task_id,
+            "task_payload": checkpoint.get("task_payload") == task.get("payload"),
+        }
+        print(f"staging_source_task_handoff_checkpoint_expected_generation={expected_generation}")
+        print(f"staging_source_task_handoff_checkpoint_actual_generation={session.get('generation')}")
+        print(f"staging_source_task_handoff_checkpoint_handoff_type={checkpoint.get('handoff_type')}")
+        print(f"staging_source_task_handoff_checkpoint_task_id_match={checkpoint_checks['task_id']}")
+        print(f"staging_source_task_handoff_checkpoint_payload_match={checkpoint_checks['task_payload']}")
+        print(f"staging_source_task_handoff_checkpoint_generation_match={checkpoint_checks['generation']}")
+        print(f"staging_source_task_handoff_checkpoint_type_match={checkpoint_checks['handoff_type']}")
+        if not all(checkpoint_checks.values()):
+            failed_checks = [name for name, passed in checkpoint_checks.items() if not passed]
+            raise RuntimeError(
+                "Successor source-task checkpoint validation failed: " + ",".join(failed_checks)
+            )
 
         execution = runtime.execute_task(task_id)
         finished_task = runtime.task_manager.get_task(task_id)
