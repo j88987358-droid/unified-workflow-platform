@@ -190,10 +190,7 @@ def main():
             registrar = None
             runtime.shutdown()
             initialized = False
-            # Dispatch a separate workflow run. Its concurrency group queues it
-            # behind this parent run, so the successor cannot overlap the parent.
-            _dispatch_successor(probe_id, run_id)
-            print("staging_source_task_handoff_successor_dispatch=REQUESTED")
+            print("staging_source_task_handoff_successor_dispatch=WORKFLOW_DEPENDENCY")
             completed = True
             return
 
