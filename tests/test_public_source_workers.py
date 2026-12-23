@@ -723,3 +723,84 @@ def test_stackexchange_worker_uses_json_backoff_when_retry_after_is_missing():
     assert result["backoff_seconds"] == 240
     assert result["request_count"] == 1
     worker.shutdown()
+
+
+
+def test_stackexchange_worker_parses_http_date_retry_after(monkeypatch):
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker_http_date_retry_after",
+    )
+
+    class FrozenDateTime(module.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = cls(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+            return fixed if tz is not None else fixed.replace(tzinfo=None)
+
+    monkeypatch.setattr(module, "datetime", FrozenDateTime)
+
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": "Wed, 23 Dec 2026 12:05:00 GMT"}
+
+        def json(self):
+            return {"backoff": 120}
+
+        def raise_for_status(self):
+            raise AssertionError("429 should be returned as a scheduler outcome")
+
+    class Session:
+        headers = {}
+
+        def get(self, url, params, timeout):
+            return Response()
+
+        def close(self):
+            pass
+
+    worker = module.StackExchangeCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = Session()
+    result = worker.execute({"payload": {"data": {"limit": 5}}})
+
+    assert result["poll_status"] == "RATE_LIMITED"
+    assert result["backoff_seconds"] == 300
+    assert result["request_count"] == 1
+    worker.shutdown()
+
+
+def test_stackexchange_worker_ignores_invalid_retry_after_and_keeps_json_backoff():
+    module = _load_worker(
+        "plugins/workers/stackexchange_collector/worker.py",
+        "test_stackexchange_worker_invalid_retry_after",
+    )
+
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": "not-a-date-or-seconds"}
+
+        def json(self):
+            return {"backoff": 240}
+
+        def raise_for_status(self):
+            raise AssertionError("429 should be returned as a scheduler outcome")
+
+    class Session:
+        headers = {}
+
+        def get(self, url, params, timeout):
+            return Response()
+
+        def close(self):
+            pass
+
+    worker = module.StackExchangeCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = Session()
+    result = worker.execute({"payload": {"data": {"limit": 5}}})
+
+    assert result["poll_status"] == "RATE_LIMITED"
+    assert result["backoff_seconds"] == 240
+    assert result["request_count"] == 1
+    worker.shutdown()
