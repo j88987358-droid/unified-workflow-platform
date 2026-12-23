@@ -735,7 +735,7 @@ def test_stackexchange_worker_parses_http_date_retry_after(monkeypatch):
     class FrozenDateTime(module.datetime):
         @classmethod
         def now(cls, tz=None):
-            fixed = cls(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+            fixed = cls(2026, 12, 23, 12, 0, tzinfo=module.timezone.utc)
             return fixed if tz is not None else fixed.replace(tzinfo=None)
 
     monkeypatch.setattr(module, "datetime", FrozenDateTime)
