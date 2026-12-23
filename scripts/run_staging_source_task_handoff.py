@@ -198,8 +198,29 @@ def main():
         # Successor: the same task record and scheduler link must survive a new runner.
         task_id = record.get("task_id")
         task = runtime.task_manager.get_task(task_id)
-        if task != record.get("task_snapshot") or not task or task.get("status") != "PENDING":
-            raise RuntimeError("Successor could not restore the exact pending source task")
+        task_snapshot = record.get("task_snapshot")
+        task_snapshot_diff_fields = []
+        if isinstance(task, dict) and isinstance(task_snapshot, dict):
+            task_snapshot_diff_fields = sorted(
+                key for key in (set(task) | set(task_snapshot))
+                if task.get(key) != task_snapshot.get(key)
+            )
+        print(f"staging_source_task_handoff_task_found={isinstance(task, dict)}")
+        print(f"staging_source_task_handoff_task_status={(task or {}).get('status') if isinstance(task, dict) else None}")
+        print(f"staging_source_task_handoff_task_id_match={isinstance(task, dict) and task.get('task_id', task_id) == task_id}")
+        print(f"staging_source_task_handoff_task_snapshot_match={task == task_snapshot}")
+        print(f"staging_source_task_handoff_task_snapshot_diff_fields={','.join(task_snapshot_diff_fields) or 'none'}")
+        if task != task_snapshot or not task or task.get("status") != "PENDING":
+            failed_checks = []
+            if not task:
+                failed_checks.append("task_missing")
+            if task and task.get("status") != "PENDING":
+                failed_checks.append("task_status")
+            if task != task_snapshot:
+                failed_checks.append("task_snapshot")
+            raise RuntimeError(
+                "Successor could not restore exact pending source task: " + ",".join(failed_checks)
+            )
         scheduler_item = source_scheduler.get(SOURCE_ID)
         if scheduler_item.get("active_task_id") != task_id:
             raise RuntimeError("Successor scheduler active_task_id does not match the task")
