@@ -168,11 +168,40 @@ class MastodonCollectorWorker(BaseWorker):
         statuses = response.json()
         if not isinstance(statuses, list):
             raise RuntimeError("Mastodon public timeline response must be an array")
+        request_count = 1
+        collection_source = "public"
+        if not statuses:
+            tag = os.environ.get("UWP_MASTODON_FALLBACK_TAG", "technology").strip()
+            if not tag or not tag.replace("_", "").isalnum():
+                raise ValueError("UWP_MASTODON_FALLBACK_TAG must be an alphanumeric hashtag")
+            response = self.session.get(
+                f"{base_url}/api/v1/timelines/tag/{tag}",
+                params={"limit": limit},
+                timeout=(10, 30),
+            )
+            request_count += 1
+            if response.status_code == 429:
+                return {
+                    "source": "mastodon", "base_url": base_url, "requested": 0,
+                    "saved": 0, "inserted_count": 0, "duplicate_count": 0,
+                    "sample_record": None, "max_creation_date": None,
+                    "backoff_seconds": self._retry_after(response.headers.get("Retry-After")),
+                    "request_count": request_count, "poll_status": "RATE_LIMITED",
+                    "http_status": 429, "collection_mode": "poll",
+                    "collection_source": "tag",
+                }
+            if response.status_code >= 400:
+                detail = (response.text or "")[:500].replace("\\n", " ")
+                raise RuntimeError(f"Mastodon tag timeline HTTP {response.status_code}: {detail}")
+            statuses = response.json()
+            if not isinstance(statuses, list):
+                raise RuntimeError("Mastodon tag timeline response must be an array")
+            collection_source = f"tag:{tag}"
         result = self._save_statuses(statuses, base_url)
         result.update({
-            "backoff_seconds": 0, "request_count": 1,
+            "backoff_seconds": 0, "request_count": request_count,
             "poll_status": "SUCCESS", "http_status": response.status_code,
-            "collection_mode": "poll",
+            "collection_mode": "poll", "collection_source": collection_source,
         })
         return result
 
