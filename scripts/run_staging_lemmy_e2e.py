@@ -16,7 +16,7 @@ def main():
     token = os.environ.get("GOOGLE_APPS_SCRIPT_TOKEN", "").strip()
     if not url or not token:
         raise RuntimeError("Staging Apps Script secrets are required")
-    if not re.match(r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$", url):
+    if not re.match(r"^https://script\.google\.com/macros/(?:s/[^/]+|u/\d+/s/[^/]+)/exec$", url):
         raise RuntimeError("Refusing non-standard Apps Script deployment URL")
     if os.environ.get("UWP_SOURCE_REF") != "refs/heads/work/lemmy-worker-p1":
         raise RuntimeError("E2E must run from the isolated Lemmy feature branch")
