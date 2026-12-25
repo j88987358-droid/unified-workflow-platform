@@ -62,12 +62,17 @@ def main():
         # One bounded request against Stack Overflow's public API.
         result = worker.execute({"payload": {"data": {
             "site": "stackoverflow",
-            "query": "automation workflow",
-            "limit": 5,
-            "fromdate": max(0, int(now.timestamp()) - 30 * 86400),
+            "query": "python",
+            "tags": ["python"],
+            "limit": 10,
+            "fromdate": max(0, int(now.timestamp()) - 180 * 86400),
         }}})
         if result.get("request_count") != 1:
             raise RuntimeError("Expected exactly one Stack Exchange API request")
+        print(f"staging_stackexchange_e2e_poll_status={result.get('poll_status', 'SUCCESS')}")
+        print(f"staging_stackexchange_e2e_http_status={result.get('http_status', 200)}")
+        print(f"staging_stackexchange_e2e_requested={result.get('requested', 0)}")
+        print(f"staging_stackexchange_e2e_saved={result.get('saved', 0)}")
         backoff = int(result.get("backoff_seconds") or 0)
         if result.get("poll_status") == "RATE_LIMITED":
             if result.get("http_status") != 429:
