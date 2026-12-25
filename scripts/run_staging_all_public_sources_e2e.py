@@ -46,7 +46,7 @@ def main():
     if not url or not token:
         raise RuntimeError("Staging Apps Script secrets are required")
     if not re.match(
-        r"^https://script\\.google\\.com/macros/(?:s/[^/]+|u/\\d+/s/[^/]+)/exec$",
+        r"^https://script\.google\.com/macros/(?:s/[^/]+|u/\d+/s/[^/]+)/exec$",
         url,
     ):
         raise RuntimeError("Refusing non-standard Apps Script deployment URL")
@@ -208,9 +208,7 @@ def main():
             if outcome == "RATE_LIMITED" and state.get("consecutive_failures") != 1:
                 raise RuntimeError(f"{source_id} rate-limit backoff state did not persist")
 
-            lease_check = runtime.runner_lease_manager.check()
-            if lease_check is False:
-                raise RuntimeError("Global runner lease was lost during source integration")
+            runtime._require_runner_lease()
             results.append({
                 "source": source_id,
                 "worker": worker_id,
