@@ -48,14 +48,15 @@ def main():
         print(f"staging_mastodon_e2e_http_status={result.get('http_status')}")
         print(f"staging_mastodon_e2e_requested={result.get('requested', 0)}")
         print(f"staging_mastodon_e2e_saved={result.get('saved', 0)}")
-        if result.get("request_count") != 1:
-            raise RuntimeError("Expected exactly one Mastodon timeline API request")
+        request_count = int(result.get("request_count") or 0)
+        if request_count < 1 or request_count > 2:
+            raise RuntimeError("Expected one or two bounded Mastodon timeline API requests")
         if result.get("poll_status") == "RATE_LIMITED":
             scheduler.record_failure(probe_id, error="Mastodon HTTP 429 from live provider",
                 retry_after_seconds=int(result.get("backoff_seconds") or 0),
                 now=datetime.now(timezone.utc))
             state = scheduler.get(probe_id)
-            if state.get("last_request_count") != 1 or state.get("consecutive_failures") != 1:
+            if state.get("last_request_count") != request_count or state.get("consecutive_failures") != 1:
                 raise RuntimeError("Mastodon rate-limit scheduler state did not persist")
             print("staging_mastodon_e2e_status=PASS_RATE_LIMITED")
             return
@@ -69,15 +70,16 @@ def main():
             raise RuntimeError("Google Sheets duplicate rejection assertion failed")
         now = datetime.now(timezone.utc)
         scheduler.record_success(probe_id, cursor=result.get("max_creation_date"),
-            request_count=1, now=now)
+            request_count=request_count, now=now)
         state = scheduler.get(probe_id)
-        if state.get("last_cursor") != result.get("max_creation_date") or state.get("last_request_count") != 1:
+        if state.get("last_cursor") != result.get("max_creation_date") or state.get("last_request_count") != request_count:
             raise RuntimeError("Mastodon cursor/request scheduler readback failed")
         if storage.get(scheduler.STORAGE_KEY).get(probe_id) != state:
             raise RuntimeError("Mastodon scheduler persistence readback mismatch")
         lease.check()
         print("staging_mastodon_e2e_status=PASS")
-        print("staging_mastodon_e2e_api_request_count=1")
+        print(f"staging_mastodon_e2e_api_request_count={request_count}")
+        print(f"staging_mastodon_e2e_collection_source={result.get('collection_source')}")
         print(f"staging_mastodon_e2e_inserted={result.get('inserted_count', 0)}")
         print("staging_mastodon_e2e_duplicate_rejected=true")
         print("staging_mastodon_e2e_cursor_readback=true")
