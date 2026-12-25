@@ -96,6 +96,8 @@ class HackerNewsCollectorWorker(BaseWorker):
         non_dict_hit_count = 0
         missing_object_id_count = 0
         invalid_object_id_count = 0
+        filtered_non_story_count = 0
+        filtered_hit_key_samples = []
         for hit in hits:
             if not isinstance(hit, dict):
                 non_dict_hit_count += 1
@@ -104,6 +106,9 @@ class HackerNewsCollectorWorker(BaseWorker):
             # them as standalone stories, even if a mocked or malformed response
             # includes them despite the tags=story filter.
             if "comment_text" in hit or "story_id" in hit:
+                filtered_non_story_count += 1
+                if len(filtered_hit_key_samples) < 3:
+                    filtered_hit_key_samples.append(sorted(hit.keys()))
                 continue
             object_id = hit.get("objectID")
             if object_id is None:
@@ -158,6 +163,8 @@ class HackerNewsCollectorWorker(BaseWorker):
             "non_dict_hit_count": non_dict_hit_count,
             "missing_object_id_count": missing_object_id_count,
             "invalid_object_id_count": invalid_object_id_count,
+            "filtered_non_story_count": filtered_non_story_count,
+            "filtered_hit_key_samples": filtered_hit_key_samples,
             "saved": saved,
             "inserted_count": inserted_count,
             "duplicate_count": duplicate_count,
