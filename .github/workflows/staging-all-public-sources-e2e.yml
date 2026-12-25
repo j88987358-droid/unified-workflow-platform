@@ -28,6 +28,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}
       GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
       GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      MASTODON_ACCESS_TOKEN: ${{ secrets.MASTODON_ACCESS_TOKEN }}
       UWP_SOURCE_REF: ${{ github.ref }}
       GITHUB_RUN_ID: ${{ github.run_id }}
       GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -48,6 +49,7 @@ jobs:
           set -euo pipefail
           test -n "$GOOGLE_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
           test -n "$GOOGLE_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+          test -n "$MASTODON_ACCESS_TOKEN" || { echo "::error::MASTODON_ACCESS_TOKEN is missing"; exit 1; }
       - name: Compile seven-source staging probe
         run: python -m py_compile scripts/run_staging_all_public_sources_e2e.py
       - name: Run sequential seven-source staging E2E
