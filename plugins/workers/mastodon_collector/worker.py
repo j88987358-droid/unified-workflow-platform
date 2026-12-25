@@ -150,7 +150,7 @@ class MastodonCollectorWorker(BaseWorker):
     def _poll(self, base_url, limit):
         response = self.session.get(
             f"{base_url}/api/v1/timelines/public",
-            params={"limit": limit, "local": "true"},
+            params={"limit": limit},
             timeout=(10, 30),
         )
         if response.status_code == 429:
