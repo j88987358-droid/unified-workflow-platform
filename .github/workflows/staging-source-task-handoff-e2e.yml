@@ -1,0 +1,63 @@
+name: Staging Real Source Task Successor Handoff E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Run first checkpoint stage or successor recovery stage"
+        required: true
+        type: choice
+        options:
+          - first
+          - successor
+      validation_id:
+        description: "Leave blank for first stage; successor receives this automatically"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: uwp-staging-source-task-handoff
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  source-task-handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout implementation branch
+        uses: actions/checkout@v4
+        with:
+          ref: work/p1-global-fencing-enforcement
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Validate staging Apps Script configuration
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+        run: |
+          test -n "$STAGING_APPS_SCRIPT_URL"
+          test -n "$STAGING_APPS_SCRIPT_TOKEN"
+
+      - name: Run real source-task handoff
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          UWP_RUNNER_REF: work/p1-global-fencing-enforcement
+          UWP_STAGING_SOURCE_TASK_STAGE: ${{ inputs.stage }}
+          UWP_STAGING_SOURCE_TASK_ID: ${{ inputs.validation_id }}
+        run: python scripts/run_staging_source_task_handoff.py
