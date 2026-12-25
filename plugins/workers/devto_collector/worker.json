@@ -1,0 +1,9 @@
+{
+  "id": "devto_collector",
+  "name": "DEV.to Public Articles Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:DevToCollectorWorker",
+  "enabled": true,
+  "dependencies": ["requests"]
+}
