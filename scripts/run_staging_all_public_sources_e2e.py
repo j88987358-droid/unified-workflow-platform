@@ -178,6 +178,7 @@ def main():
                             "source", "mode", "query", "requested", "saved",
                             "inserted_count", "duplicate_count", "non_dict_hit_count",
                             "missing_object_id_count", "invalid_object_id_count",
+                            "filtered_non_story_count", "filtered_hit_key_samples",
                             "http_status", "status_code", "poll_status",
                         )
                         if key in result
