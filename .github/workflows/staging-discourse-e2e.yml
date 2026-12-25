@@ -1,0 +1,50 @@
+name: Staging Discourse E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/discourse-worker-p1
+    paths:
+      - "plugins/workers/discourse_collector/**"
+      - "scripts/run_staging_discourse_e2e.py"
+      - ".github/workflows/staging-discourse-e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-staging-discourse-e2e
+  cancel-in-progress: false
+
+jobs:
+  staging-discourse-e2e:
+    name: One-request Discourse collection and Sheets persistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_SOURCE_REF: ${{ github.ref }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Verify staging secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_APPS_SCRIPT_URL"
+          test -n "$GOOGLE_APPS_SCRIPT_TOKEN"
+      - name: Compile Discourse integration
+        run: python -m py_compile plugins/workers/discourse_collector/worker.py scripts/run_staging_discourse_e2e.py
+      - name: Run bounded live staging E2E
+        run: python scripts/run_staging_discourse_e2e.py
