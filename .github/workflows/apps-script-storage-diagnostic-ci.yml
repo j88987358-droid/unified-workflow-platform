@@ -1,0 +1,36 @@
+name: Apps Script Storage Diagnostic Regression
+
+on:
+  push:
+    branches:
+      - work/p1-global-fencing-enforcement
+    paths:
+      - "platform_core/storage/apps_script_storage.py"
+      - "scripts/run_staging_source_task_handoff.py"
+      - "tests/test_apps_script_invalid_json.py"
+      - "tests/test_apps_script_lease.py"
+      - ".github/workflows/apps-script-storage-diagnostic-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  storage-diagnostic-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: work/p1-global-fencing-enforcement
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install pytest requests
+      - name: Run storage regression tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests/test_apps_script_invalid_json.py tests/test_apps_script_lease.py
+      - name: Compile source task handoff script
+        run: python -m py_compile scripts/run_staging_source_task_handoff.py platform_core/storage/apps_script_storage.py
