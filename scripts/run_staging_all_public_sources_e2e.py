@@ -12,6 +12,7 @@ from platform_core.monitoring.monitoring_repository import MonitoringRepository
 from platform_core.monitoring.public_source_scheduler_state import PublicSourceSchedulerState
 from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
 from platform_core.runtime import ArchitectureRuntime
+from platform_core.storage.apps_script_storage import AppsScriptStorage
 
 
 EXPECTED = {
@@ -69,7 +70,11 @@ def main():
     if any(source.get("worker_id") != EXPECTED[source["id"]] for source in sources):
         raise RuntimeError("A public source worker ID does not match the expected collector")
 
-    runtime = ArchitectureRuntime.from_environment()
+    storage = AppsScriptStorage(url=url, token=token)
+    health = storage.health_check()
+    if health is not True:
+        raise RuntimeError(f"Staging Apps Script health check did not confirm CONNECTED: {health!r}")
+    runtime = ArchitectureRuntime(task_storage=storage, lease_storage=storage)
     registrar = None
     temp_path = None
     runtime_started = False
