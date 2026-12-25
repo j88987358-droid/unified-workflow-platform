@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -81,13 +82,6 @@ def main():
         runtime.initialize()
         runtime_started = True
         runtime._require_runner_lease()
-        queue_counts = {
-            status: len(runtime.task_manager.list_tasks(status=status))
-            for status in ("PENDING", "RETRY", "RUNNING")
-        }
-        if any(queue_counts.values()):
-            raise RuntimeError(f"Staging queue is not idle; refusing to overlap work: {queue_counts}")
-
         fence_owner, fence_token = runtime.runner_lease_manager.fencing_context()
         temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json", delete=False)
         temp_path = Path(temp.name)
@@ -124,37 +118,31 @@ def main():
 
         repository = MonitoringRepository(runtime.task_storage)
         results = []
+        scheduled_task_ids = {}
         base_time = datetime.now(timezone.utc)
 
+        # The Apps Script task_queue document can grow over time. This integration
+        # exercises the registered runtime workers in strict sequence without
+        # rewriting that shared queue for every source. The global runner lease
+        # remains the cross-runner concurrency authority.
         for index, source in enumerate(sources):
             source_id = source["id"]
             worker_id = source["worker_id"]
-            active_counts = {
-                status: len(runtime.task_manager.list_tasks(status=status))
-                for status in ("PENDING", "RETRY", "RUNNING")
-            }
-            if any(active_counts.values()):
-                raise RuntimeError(
-                    f"More than one source task would overlap before {source_id}: {active_counts}"
-                )
-
-            task = runtime.task_manager.create_task(
-                task_type=worker_id,
-                payload={"worker_id": worker_id, "data": _payload(source)["data"]},
-                priority=5,
-                idempotency_key=f"all-public-sources-e2e:{validation_id}:{source_id}",
-            )
-            task_id = task["task_id"]
+            task_id = f"{validation_id}-{source_id}-{uuid4().hex[:8]}"
             task_ids.append(task_id)
+            scheduled_task_ids[source_id] = task_id
             scheduler.record_task_scheduled(source_id, task_id)
 
-            execution = runtime.execute_task(task_id)
-            completed = runtime.task_manager.get_task(task_id) or {}
-            result = completed.get("result") or {}
-            if execution.get("status") != "SUCCESS" or completed.get("status") != "SUCCESS":
-                raise RuntimeError(
-                    f"{source_id} worker task failed: status={completed.get('status')}"
-                )
+            runtime._require_runner_lease()
+            task_envelope = {
+                "task_id": task_id,
+                "task_type": worker_id,
+                "status": "RUNNING",
+                "payload": {"worker_id": worker_id, "data": _payload(source)["data"]},
+            }
+            result = runtime.worker_manager.execute(worker_id, task_envelope)
+            if not isinstance(result, dict):
+                raise RuntimeError(f"{source_id} returned a non-object worker result")
 
             request_count = int(result.get("request_count") or 0)
             max_requests = 2 if source_id == "mastodon" else 1
@@ -228,11 +216,7 @@ def main():
         state = runtime.task_storage.get(scheduler.STORAGE_KEY) or {}
         for item in results:
             source_state = state.get(item["source"]) or {}
-            if source_state.get("last_task_id") != next(
-                task_id for task_id in task_ids
-                if (runtime.task_manager.get_task(task_id) or {}).get("task_type")
-                == item["worker"]
-            ):
+            if source_state.get("last_task_id") != scheduled_task_ids[item["source"]]:
                 raise RuntimeError(f"{item['source']} final Sheets scheduler readback mismatch")
 
         print("all_public_sources_e2e_status=PASS")
@@ -250,9 +234,6 @@ def main():
                 fence_owner,
                 fence_token,
             )
-        for task_id in task_ids:
-            if runtime.task_manager is not None:
-                runtime.task_manager.delete_task(task_id)
         if registrar is not None:
             registrar.shutdown()
         if temp_path is not None:
