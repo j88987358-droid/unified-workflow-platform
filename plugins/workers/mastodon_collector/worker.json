@@ -1,0 +1,9 @@
+{
+  "id": "mastodon_collector",
+  "name": "Mastodon Public Status Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:MastodonCollectorWorker",
+  "enabled": true,
+  "dependencies": ["requests", "websocket-client"]
+}
