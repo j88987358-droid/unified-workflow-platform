@@ -47,7 +47,7 @@ def acquire_runner(storage, stage, validation_id):
 def dispatch_successor(validation_id):
     ref = os.environ.get("UWP_RUNNER_REF", "work/p1-global-fencing-enforcement")
     result = subprocess.run(
-        ["gh", "workflow", "run", "staging-source-task-handoff-e2e.yml",
+        ["gh", "workflow", "run", "staging-source-task-queue-handoff-e2e.yml",
          "--ref", ref, "-f", "stage=successor",
          "-f", f"validation_id={validation_id}"],
         check=False, capture_output=True, text=True,
