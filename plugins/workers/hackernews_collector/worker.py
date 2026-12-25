@@ -102,10 +102,10 @@ class HackerNewsCollectorWorker(BaseWorker):
             if not isinstance(hit, dict):
                 non_dict_hit_count += 1
                 continue
-            # Algolia comment hits expose story_id/comment_text; never persist
-            # them as standalone stories, even if a mocked or malformed response
-            # includes them despite the tags=story filter.
-            if "comment_text" in hit or "story_id" in hit:
+            # Algolia story hits may also carry a story_id field. The reliable
+            # comment discriminator is comment_text; keep story_id-bearing story
+            # hits returned by the explicit tags=story query.
+            if "comment_text" in hit:
                 filtered_non_story_count += 1
                 if len(filtered_hit_key_samples) < 3:
                     filtered_hit_key_samples.append(sorted(hit.keys()))
