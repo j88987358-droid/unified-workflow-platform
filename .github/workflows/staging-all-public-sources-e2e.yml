@@ -1,0 +1,54 @@
+name: Staging All Public Sources Sequential E2E
+
+on:
+  push:
+    branches:
+      - work/all-public-sources-e2e
+    paths:
+      - "scripts/run_staging_all_public_sources_e2e.py"
+      - ".github/workflows/staging-all-public-sources-e2e.yml"
+      - "config/public_sources.json"
+      - "plugins/workers/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-workflow-platform-single-runner
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  staging-all-public-sources-e2e:
+    name: Seven-source sequential live staging integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_SOURCE_REF: ${{ github.ref }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout isolated feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install collector dependencies
+        run: python -m pip install --disable-pip-version-check requests websocket-client
+      - name: Verify staging secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_APPS_SCRIPT_URL" || { echo "::error::STAGING_APPS_SCRIPT_URL is missing"; exit 1; }
+          test -n "$GOOGLE_APPS_SCRIPT_TOKEN" || { echo "::error::STAGING_APPS_SCRIPT_TOKEN is missing"; exit 1; }
+      - name: Compile seven-source staging probe
+        run: python -m py_compile scripts/run_staging_all_public_sources_e2e.py
+      - name: Run sequential seven-source staging E2E
+        run: python scripts/run_staging_all_public_sources_e2e.py
