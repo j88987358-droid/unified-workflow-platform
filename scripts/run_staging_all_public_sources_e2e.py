@@ -266,7 +266,14 @@ def main():
             registrar.shutdown()
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
-        if runtime_started:
+        lease_manager = getattr(runtime, "runner_lease_manager", None)
+        lease_cleanup_pending = (
+            lease_manager is not None
+            and getattr(lease_manager, "fencing_token", None) is not None
+        )
+        if runtime_started or lease_cleanup_pending:
+            # initialize() can fail after acquiring the global lease but before
+            # setting runtime_started; always attempt confirmed lease cleanup.
             runtime.shutdown()
 
 
