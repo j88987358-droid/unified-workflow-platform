@@ -26,6 +26,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}
       GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
       GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      MASTODON_ACCESS_TOKEN: ${{ secrets.MASTODON_ACCESS_TOKEN }}
       UWP_SOURCE_REF: ${{ github.ref }}
       GITHUB_RUN_ID: ${{ github.run_id }}
       GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -44,6 +45,7 @@ jobs:
           set -euo pipefail
           test -n "$GOOGLE_APPS_SCRIPT_URL"
           test -n "$GOOGLE_APPS_SCRIPT_TOKEN"
+          test -n "$MASTODON_ACCESS_TOKEN" || { echo "Missing repository secret: MASTODON_ACCESS_TOKEN"; exit 1; }
       - name: Compile Mastodon integration
         run: python -m py_compile plugins/workers/mastodon_collector/worker.py scripts/run_staging_mastodon_e2e.py
       - name: Run bounded live staging E2E
