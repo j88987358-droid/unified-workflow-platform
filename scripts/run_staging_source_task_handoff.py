@@ -216,8 +216,21 @@ def successor_stage(storage, validation_id):
         # Delete only this uniquely identified test task and its manifest.
         if not tasks.delete_task(task_id):
             raise RuntimeError("Could not clean exact staging test task")
+        # Recovery history is a shared collection; remove only events for this
+        # uniquely identified test task and preserve every other task's events.
+        storage.fenced_atomic_update(
+            RecoveryController.RECOVERY_STORAGE_KEY,
+            lambda events: [
+                event for event in (events if isinstance(events, list) else [])
+                if event.get("task_id") != task_id
+            ],
+            owner, context[1],
+        )
         storage.fenced_atomic_update(manifest_key, lambda _current: None, owner, context[1])
-        if tasks.get_task(task_id) is not None or storage.get(manifest_key) is not None:
+        if (tasks.get_task(task_id) is not None
+                or storage.get(manifest_key) is not None
+                or any(event.get("task_id") == task_id
+                       for event in recovery.get_recovery_history())):
             raise RuntimeError("Exact staging test cleanup verification failed")
         log("source_task_handoff_cleanup_passed", validation_id=validation_id)
     finally:
