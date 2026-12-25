@@ -90,16 +90,34 @@ class AppsScriptStorage:
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
                 print(f"Apps Script action={action} elapsed={time.monotonic() - started:.2f}s")
 
+        except ValueError as exc:
+            # requests JSONDecodeError can also inherit RequestException.
+            # Catch it first and report only safe response metadata.
+            if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                from urllib.parse import urlsplit
+
+                response_obj = locals().get("response")
+                final_url = getattr(response_obj, "url", "") if response_obj else ""
+                parsed = urlsplit(final_url)
+                history = getattr(response_obj, "history", []) if response_obj else []
+                print(
+                    "Apps Script invalid_json "
+                    f"action={action} "
+                    f"status={getattr(response_obj, 'status_code', 'unknown')} "
+                    f"content_type={getattr(response_obj, 'headers', {}).get('Content-Type', 'unknown')} "
+                    f"final_host={parsed.netloc or 'unknown'} "
+                    f"redirect_count={len(history)} "
+                    f"elapsed={time.monotonic() - started:.2f}s"
+                )
+            raise RuntimeError(
+                "Storage API returned invalid JSON"
+            ) from exc
+
         except requests.RequestException as exc:
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
                 print(f"Apps Script action={action} failed_after={time.monotonic() - started:.2f}s error_type={type(exc).__name__}")
             raise RuntimeError(
-                f"Storage network error: {exc}"
-            ) from exc
-
-        except ValueError as exc:
-            raise RuntimeError(
-                "Storage API returned invalid JSON"
+                f"Storage network error: {type(exc).__name__}"
             ) from exc
 
         if not isinstance(result, dict):
