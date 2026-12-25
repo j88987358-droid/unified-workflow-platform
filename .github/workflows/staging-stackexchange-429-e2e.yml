@@ -20,8 +20,6 @@ jobs:
       GOOGLE_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
       GOOGLE_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
       UWP_SOURCE_REF: ${{ github.ref }}
-      GITHUB_RUN_ID: ${{ github.run_id }}
-      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
     steps:
       - name: Require isolated feature branch
         shell: bash
