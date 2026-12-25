@@ -36,7 +36,7 @@ class WorkerHealthProbe:
 
 class ArchitectureRuntime:
 
-    def __init__(self, storage=None, task_storage=None, lease_storage=None):
+    def __init__(self, storage=None, task_storage=None, lease_storage=None, persistent_task_manager=True):
         if storage is not None and task_storage is not None:
             raise ValueError("Use either storage or task_storage, not both")
 
@@ -46,6 +46,7 @@ class ArchitectureRuntime:
             else InMemoryStorage()
         )
         self.storage = self.task_storage  # Backward-compatible alias.
+        self.persistent_task_manager = bool(persistent_task_manager)
 
         required_lease_methods = (
             "lease_start", "lease_heartbeat", "lease_check", "lease_release",
@@ -221,6 +222,7 @@ class ArchitectureRuntime:
             self.components = ArchitectureInitializer().initialize(
                 task_storage=self.task_storage,
                 fencing_context=(fencing_context if callable(getattr(self.task_storage, "fenced_atomic_update", None)) else None),
+                persistent_task_manager=self.persistent_task_manager,
             )
         except Exception:
             if self.session_manager is not None and self.runner_session is not None:
