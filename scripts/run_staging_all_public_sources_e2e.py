@@ -172,8 +172,19 @@ def main():
             else:
                 saved = int(result.get("saved") or 0)
                 if saved < 1 or not isinstance(result.get("sample_record"), dict):
+                    diagnostics = {
+                        key: result.get(key)
+                        for key in (
+                            "source", "mode", "query", "requested", "saved",
+                            "inserted_count", "duplicate_count", "non_dict_hit_count",
+                            "missing_object_id_count", "invalid_object_id_count",
+                            "http_status", "status_code", "poll_status",
+                        )
+                        if key in result
+                    }
                     raise RuntimeError(
-                        f"{source_id} returned no persistable public records"
+                        f"{source_id} returned no persistable public records; "
+                        f"diagnostics={json.dumps(diagnostics, sort_keys=True)}"
                     )
                 duplicate = repository.save_item(result["sample_record"])
                 duplicate_rejected = duplicate.get("inserted") is not True
