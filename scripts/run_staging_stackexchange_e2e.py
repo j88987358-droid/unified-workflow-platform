@@ -68,6 +68,38 @@ def main():
         }}})
         if result.get("request_count") != 1:
             raise RuntimeError("Expected exactly one Stack Exchange API request")
+        backoff = int(result.get("backoff_seconds") or 0)
+        if result.get("poll_status") == "RATE_LIMITED":
+            if result.get("http_status") != 429:
+                raise RuntimeError("Rate-limited poll did not report HTTP 429")
+            completed_at = datetime.now(timezone.utc)
+            scheduler.record_failure(
+                scheduler_probe_id,
+                error="Stack Exchange HTTP 429 from live provider",
+                retry_after_seconds=backoff,
+                now=completed_at,
+            )
+            saved_state = scheduler.get(scheduler_probe_id)
+            if saved_state.get("last_request_count") != 1:
+                raise RuntimeError("Scheduler did not persist the single rate-limited request")
+            if backoff > 0 and not saved_state.get("retry_after"):
+                raise RuntimeError("Live provider 429 retry deadline was not persisted")
+            if saved_state.get("consecutive_failures") != 1:
+                raise RuntimeError("Live provider 429 was not persisted as a scheduler failure")
+            if storage.get(scheduler.STORAGE_KEY).get(scheduler_probe_id) != saved_state:
+                raise RuntimeError("Rate-limit scheduler read-back did not match persisted state")
+            lease.check()
+            print("staging_stackexchange_e2e_status=PASS_RATE_LIMITED")
+            print(f"staging_stackexchange_e2e_validation_id={validation_id}")
+            print("staging_stackexchange_e2e_worker_initialized=true")
+            print("staging_stackexchange_e2e_api_request_count=1")
+            print("staging_stackexchange_e2e_live_http_status=429")
+            print(f"staging_stackexchange_e2e_selected_backoff_seconds={backoff}")
+            print("staging_stackexchange_e2e_scheduler_failure_readback=true")
+            print("staging_stackexchange_e2e_retry_deadline_readback=true")
+            print("staging_stackexchange_e2e_storage_target=STAGING")
+            return
+
         if int(result.get("saved") or 0) < 1:
             raise RuntimeError("No public Stack Overflow questions were saved")
         sample = result.get("sample_record")
@@ -85,7 +117,7 @@ def main():
             scheduler_probe_id,
             cursor=result.get("max_creation_date"),
             request_count=result.get("request_count", 1),
-            retry_after_seconds=max(0, int(result.get("backoff_seconds") or 0)),
+            retry_after_seconds=backoff,
             now=completed_at,
         )
         saved_state = scheduler.get(scheduler_probe_id)
@@ -93,7 +125,6 @@ def main():
             raise RuntimeError("Creation-date cursor did not persist to staging storage")
         if saved_state.get("last_request_count") != 1:
             raise RuntimeError("Scheduler did not persist exactly one API request")
-        backoff = int(result.get("backoff_seconds") or 0)
         if backoff > 0 and not saved_state.get("retry_after"):
             raise RuntimeError("Stack Exchange provider backoff was not persisted")
         if storage.get(scheduler.STORAGE_KEY).get(scheduler_probe_id) != saved_state:
