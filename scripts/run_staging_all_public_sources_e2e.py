@@ -80,6 +80,7 @@ def main():
     # does not enqueue tasks, so avoid an unnecessary shared task_queue mutation.
     # Global runner lease, session state, monitoring, scheduler, and checkpoints
     # remain backed by fenced Apps Script storage.
+    # The task queue itself is process-local because this probe never enqueues work.
     runtime = ArchitectureRuntime(
         task_storage=storage,
         lease_storage=storage,
