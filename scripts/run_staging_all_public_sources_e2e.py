@@ -76,7 +76,15 @@ def main():
     health = storage.health_check()
     if health is not True:
         raise RuntimeError(f"Staging Apps Script health check did not confirm CONNECTED: {health!r}")
-    runtime = ArchitectureRuntime(task_storage=storage, lease_storage=storage)
+    # This probe executes registered workers directly in strict sequence; it
+    # does not enqueue tasks, so avoid an unnecessary shared task_queue mutation.
+    # Global runner lease, session state, monitoring, scheduler, and checkpoints
+    # remain backed by fenced Apps Script storage.
+    runtime = ArchitectureRuntime(
+        task_storage=storage,
+        lease_storage=storage,
+        persistent_task_manager=False,
+    )
     registrar = None
     temp_path = None
     runtime_started = False
