@@ -162,7 +162,9 @@ class MastodonCollectorWorker(BaseWorker):
                 "request_count": 1, "poll_status": "RATE_LIMITED", "http_status": 429,
                 "collection_mode": "poll",
             }
-        response.raise_for_status()
+        if response.status_code >= 400:
+            detail = (response.text or "")[:500].replace("\\n", " ")
+            raise RuntimeError(f"Mastodon timeline HTTP {response.status_code}: {detail}")
         statuses = response.json()
         if not isinstance(statuses, list):
             raise RuntimeError("Mastodon public timeline response must be an array")
