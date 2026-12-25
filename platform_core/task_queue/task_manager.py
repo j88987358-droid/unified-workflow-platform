@@ -37,5 +37,8 @@ class TaskManager:
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
 
-    def list_tasks(self):
-        return list(self.tasks.values())
+    def list_tasks(self, status=None):
+        tasks = list(self.tasks.values())
+        if status is not None:
+            tasks = [task for task in tasks if task.get("status") == status]
+        return tasks
