@@ -36,7 +36,9 @@ def _payload(source):
             "tags": source.get("tags", ["automation", "workflow"]),
         })
     elif source_id == "hacker_news":
-        data["query"] = "automation"
+        # Match the independently passing staging HN E2E: broad story search.
+        # A narrow "automation" query can return no persistable story hits.
+        data["query"] = ""
     elif source_id == "mastodon":
         data["mode"] = "poll"
     return {"worker_id": source["worker_id"], "data": data}
