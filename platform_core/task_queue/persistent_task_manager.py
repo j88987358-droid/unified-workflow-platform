@@ -88,7 +88,15 @@ class PersistentTaskManager:
 
         if self._fencing_context is not None:
             owner, fencing_token = self._fencing_context
-            self.storage.fenced_atomic_update(self.STORAGE_KEY, apply, owner, fencing_token)
+            # Fencing protects writes across runner processes, but it does not
+            # prevent threads in this process from repeatedly contending on
+            # the same queue revision. Reuse the per-storage lock so local
+            # task mutations reach the server one at a time; remote runners
+            # remain protected by the Apps Script fence and CAS.
+            with self._lock:
+                self.storage.fenced_atomic_update(
+                    self.STORAGE_KEY, apply, owner, fencing_token
+                )
         else:
             atomic_update = getattr(self.storage, "atomic_update", None)
             if callable(atomic_update):
