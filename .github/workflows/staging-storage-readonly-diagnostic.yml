@@ -1,0 +1,61 @@
+name: Staging Apps Script Read-Only Connectivity Diagnostic
+
+on:
+  push:
+    branches:
+      - work/p1-global-fencing-enforcement
+    paths:
+      - ".github/workflows/staging-storage-readonly-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-staging-readonly-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  read-only-ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: .
+      STAGING_APPS_SCRIPT_URL: ${{ secrets.STAGING_APPS_SCRIPT_URL }}
+      STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
+      UWP_STORAGE_DIAGNOSTICS: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: work/p1-global-fencing-enforcement
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal dependency
+        run: python -m pip install requests
+      - name: Validate configuration without printing secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$STAGING_APPS_SCRIPT_URL"
+          test -n "$STAGING_APPS_SCRIPT_TOKEN"
+          case "$STAGING_APPS_SCRIPT_URL" in
+            https://script.google.com/macros/*/exec|https://script.google.com/macros/u/*/s/*/exec|https://script.google.com/a/macros/*/*/exec) ;;
+            *) echo "::error::Unsupported Apps Script URL shape"; exit 1 ;;
+          esac
+          echo "target=STAGING"
+          echo "operation=read-only ping"
+      - name: Ping Apps Script storage (read-only)
+        run: |
+          python - <<'PY'
+          import os
+          from platform_core.storage.apps_script_storage import AppsScriptStorage
+
+          storage = AppsScriptStorage(
+              os.environ["STAGING_APPS_SCRIPT_URL"],
+              os.environ["STAGING_APPS_SCRIPT_TOKEN"],
+          )
+          if not storage.health_check():
+              raise SystemExit("Staging storage ping did not return CONNECTED")
+          print("STAGING STORAGE: CONNECTED")
+          PY
