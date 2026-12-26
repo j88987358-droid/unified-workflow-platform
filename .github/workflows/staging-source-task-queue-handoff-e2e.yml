@@ -37,6 +37,7 @@ jobs:
       UWP_STAGING_SOURCE_TASK_ID: ${{ inputs.validation_id }}
       UWP_RUNNER_REF: work/p1-global-fencing-enforcement
       GH_TOKEN: ${{ github.token }}
+      UWP_STORAGE_DIAGNOSTICS: "true"
     steps:
       - name: Checkout isolated feature branch
         uses: actions/checkout@v4
