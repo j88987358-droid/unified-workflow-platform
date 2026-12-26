@@ -38,6 +38,7 @@ def test_fenced_cas_retries_when_ambiguous_write_is_not_present():
         {"found": False, "revision": 0},
         RuntimeError("Storage API returned invalid JSON"),
         {"found": False, "revision": 0},
+        {"found": False, "revision": 0},
         {"updated": True},
     ])
 
@@ -48,7 +49,7 @@ def test_fenced_cas_retries_when_ambiguous_write_is_not_present():
     assert result == {"saved": True}
     assert [call[0] for call in storage.calls] == [
         "get_versioned", "fenced_compare_and_set",
-        "get_versioned", "fenced_compare_and_set"
+        "get_versioned", "get_versioned", "fenced_compare_and_set"
     ]
 
 
