@@ -18,6 +18,12 @@ on:
       - "tests/apps_script_backend.test.js"
       - ".github/workflows/runner-crash-recovery-fencing.yml"
   workflow_dispatch:
+    inputs:
+      test_ref:
+        description: 'Branch or tag containing the recovery regression tests'
+        required: true
+        default: 'work/queue-backed-regression-p1'
+        type: string
 
 permissions:
   contents: read
@@ -33,6 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.test_ref || github.ref }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
