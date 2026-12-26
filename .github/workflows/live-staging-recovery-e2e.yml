@@ -1,0 +1,64 @@
+name: Live Staging Google Sheets Persistence and Recovery E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      validation_ref:
+        description: "Feature branch containing the staging validation script"
+        required: true
+        default: "work/p1-global-fencing-enforcement"
+        type: string
+      approve_staging_writes:
+        description: "Approve isolated writes to the STAGING Apps Script backend (never production)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-live-staging-recovery-e2e
+  cancel-in-progress: false
+
+jobs:
+  staging-e2e:
+    if: inputs.approve_staging_writes == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout validation code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.validation_ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install HTTP dependency
+        run: python -m pip install --upgrade requests
+
+      - name: Verify staging secrets are configured
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
+        run: |
+          test -n "$STAGING_APPS_SCRIPT_URL" || (echo "Missing GOOGLE_APPS_SCRIPT_URL secret" && exit 1)
+          test -n "$STAGING_APPS_SCRIPT_TOKEN" || (echo "Missing UWP_API_TOKEN secret" && exit 1)
+          echo "Staging credentials are present; values are not printed."
+
+      - name: Run live staging persistence, lease expiry and crash recovery validation
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
+          PYTHONPATH: .
+        run: python scripts/run_staging_fencing_validation.py
+
+  approval-not-selected:
+    if: inputs.approve_staging_writes != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain safe default
+        run: echo "No staging writes were performed. Re-run manually and explicitly approve approve_staging_writes to execute the isolated staging E2E."
