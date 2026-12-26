@@ -1,0 +1,37 @@
+name: Queue-Backed Seven Source Regression
+
+on:
+  push:
+    branches:
+      - work/queue-backed-regression-p1
+    paths:
+      - "tests/test_seven_source_task_queue_regression.py"
+      - "platform_core/task_queue/**"
+      - "platform_core/storage/**"
+      - ".github/workflows/queue-backed-seven-source-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-queue-backed-regression
+  cancel-in-progress: false
+
+jobs:
+  queue-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependency
+        run: python -m pip install --upgrade pytest
+      - name: Run queue-backed regression tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m pytest -q tests/test_seven_source_task_queue_regression.py tests/test_persistent_task_manager.py
