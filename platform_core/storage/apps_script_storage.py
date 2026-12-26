@@ -98,8 +98,17 @@ class AppsScriptStorage:
             ) from exc
 
         except ValueError as exc:
+            # Report only non-sensitive response metadata. Never include the
+            # deployment URL, redirect path, response body, or API token.
+            status = getattr(response, "status_code", "unknown") if "response" in locals() else "unknown"
+            headers = getattr(response, "headers", {}) if "response" in locals() else {}
+            content_type = headers.get("content-type", "unknown") if hasattr(headers, "get") else "unknown"
+            response_url = getattr(response, "url", "") if "response" in locals() else ""
+            from urllib.parse import urlsplit
+            response_host = urlsplit(response_url).hostname or "unknown"
             raise RuntimeError(
-                "Storage API returned invalid JSON"
+                "Storage API returned invalid JSON "
+                f"(status={status}, content_type={content_type}, host={response_host})"
             ) from exc
 
         if not isinstance(result, dict):
