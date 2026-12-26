@@ -14,6 +14,8 @@ on:
       - "tests/test_recovery_watchdog.py"
       - "tests/test_runner_lease_manager.py"
       - "tests/test_runner_session_manager.py"
+      - "tests/test_apps_script_lease.py"
+      - "tests/apps_script_backend.test.js"
       - ".github/workflows/runner-crash-recovery-fencing.yml"
   workflow_dispatch:
 
