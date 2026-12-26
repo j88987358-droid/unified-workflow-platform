@@ -48,3 +48,6 @@ jobs:
           tests/test_runner_lease_manager.py
           tests/test_runner_session_manager.py
           tests/test_persistent_task_manager.py
+          tests/test_apps_script_lease.py
+      - name: Test Apps Script backend lease and fencing logic
+        run: node --test tests/apps_script_backend.test.js
