@@ -5,13 +5,19 @@ from platform_core.storage.apps_script_storage import AppsScriptStorage
 
 class MockResponse:
 
-    def __init__(self, data):
+    def __init__(self, data=None, invalid_json=False):
         self.data = data
+        self.invalid_json = invalid_json
+        self.status_code = 200
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.url = "https://script.google.com/macros/s/private-deployment-id/exec"
 
     def raise_for_status(self):
         pass
 
     def json(self):
+        if self.invalid_json:
+            raise ValueError("HTML response body must not be exposed")
         return self.data
 
 
@@ -30,6 +36,8 @@ class MockSession:
             "kwargs": kwargs
         })
 
+        if isinstance(self.response, MockResponse):
+            return self.response
         return MockResponse(self.response)
 
 
@@ -149,3 +157,24 @@ def test_fenced_atomic_update_rejects_boolean_fencing_tokens_before_request(stor
         )
 
     assert session.calls == []
+
+
+def test_invalid_json_reports_safe_http_metadata_without_secrets():
+    html_response = MockResponse(invalid_json=True)
+    session = MockSession(response=html_response)
+    instance = AppsScriptStorage(
+        url="https://script.google.com/macros/s/test/exec",
+        token="do-not-leak-this-token",
+        session=session
+    )
+
+    with pytest.raises(RuntimeError) as error:
+        instance.health_check()
+
+    message = str(error.value)
+    assert "status=200" in message
+    assert "content_type=text/html; charset=utf-8" in message
+    assert "host=script.google.com" in message
+    assert "private-deployment-id" not in message
+    assert "do-not-leak-this-token" not in message
+    assert "HTML response body" not in message
