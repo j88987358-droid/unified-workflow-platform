@@ -195,11 +195,30 @@ class AppsScriptStorage:
             value = current.get("value") if current.get("found") else None
             revision = current.get("revision", 0)
             updated_value = updater(value)
-            result = self._request(
-                "fenced_compare_and_set", key=key, owner=owner,
-                fencing_token=fencing_token, expected_revision=revision,
-                new_value=updated_value,
-            )
+            try:
+                result = self._request(
+                    "fenced_compare_and_set", key=key, owner=owner,
+                    fencing_token=fencing_token, expected_revision=revision,
+                    new_value=updated_value,
+                )
+            except RuntimeError as exc:
+                # Apps Script can commit the Sheet write but fail to deliver
+                # its JSON response. Never blindly replay an ambiguous CAS:
+                # read the versioned key first and accept only an observed
+                # revision advance containing the exact intended value.
+                if str(exc) != "Storage API returned invalid JSON":
+                    raise
+                confirmed = self._request("get_versioned", key=key)
+                confirmed_revision = confirmed.get("revision", 0)
+                if (
+                    confirmed.get("found")
+                    and confirmed_revision > revision
+                    and confirmed.get("value") == updated_value
+                ):
+                    return updated_value
+                # The write was not observed. Re-read and recompute on the
+                # next bounded attempt; this also handles a concurrent CAS.
+                continue
             if result.get("updated"):
                 return updated_value
             if not result.get("conflict"):
