@@ -1,0 +1,40 @@
+name: Fenced Task Queue Serialization Regression
+
+on:
+  push:
+    branches:
+      - fix/serialize-fenced-task-queue-mutations
+    paths:
+      - "platform_core/task_queue/persistent_task_manager.py"
+      - "tests/test_fenced_task_mutation_serialization.py"
+      - "tests/test_persistent_task_manager.py"
+      - ".github/workflows/fenced-task-queue-serialization-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  task-queue-serialization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install pytest requests
+      - name: Run task queue and storage regressions
+        env:
+          PYTHONPATH: .
+        run: >
+          python -m pytest -q
+          tests/test_fenced_task_mutation_serialization.py
+          tests/test_persistent_task_manager.py
+          tests/test_apps_script_ambiguous_cas.py
+          tests/test_apps_script_lease.py
+      - name: Compile changed modules
+        run: python -m py_compile platform_core/task_queue/persistent_task_manager.py platform_core/storage/apps_script_storage.py
