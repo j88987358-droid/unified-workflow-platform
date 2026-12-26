@@ -54,6 +54,7 @@ jobs:
           STAGING_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
           STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
           PYTHONPATH: .
+          UWP_STORAGE_DIAGNOSTICS: "true"
         run: python scripts/run_staging_fencing_validation.py
 
   approval-not-selected:
