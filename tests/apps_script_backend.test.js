@@ -25,15 +25,19 @@ class Spreadsheet {
 
 const spreadsheet = new Spreadsheet();
 const lockStats = { waits: 0, releases: 0 };
+let lockInitError = null;
 const context = {
   Date, JSON, String, Number, Math, isFinite,
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({ UWP_API_TOKEN: 'test-secret', UWP_SPREADSHEET_ID: 'sheet-id' })[k] || null }) },
   SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },
-  LockService: { getScriptLock: () => ({
-    waitLock() { lockStats.waits += 1; },
-    hasLock: () => true,
-    releaseLock() { lockStats.releases += 1; }
-  }) },
+  LockService: { getScriptLock: () => {
+    if (lockInitError) throw lockInitError;
+    return {
+      waitLock() { lockStats.waits += 1; },
+      hasLock: () => true,
+      releaseLock() { lockStats.releases += 1; }
+    };
+  } },
   ContentService: { MimeType: { JSON: 'application/json' }, createTextOutput: text => ({ text, setMimeType() { return this; } }) }
 };
 vm.createContext(context);
@@ -42,6 +46,17 @@ function call(action, extra = {}, token = 'test-secret') {
   const out = context.doPost({ postData: { contents: JSON.stringify({ action, token, ...extra }) } });
   return JSON.parse(out.text);
 }
+
+test('returns JSON when Apps Script lock initialization throws', () => {
+  lockInitError = new Error('LOCK_SERVICE_UNAVAILABLE');
+  try {
+    const response = call('ping');
+    assert.equal(response.success, false);
+    assert.equal(response.error, 'LOCK_SERVICE_UNAVAILABLE');
+  } finally {
+    lockInitError = null;
+  }
+});
 
 test('rejects unauthorized requests', () => assert.equal(call('ping', {}, 'bad').error, 'UNAUTHORIZED'));
 test('ping and key-value persistence', () => {
