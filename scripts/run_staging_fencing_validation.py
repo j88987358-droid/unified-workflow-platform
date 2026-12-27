@@ -100,10 +100,10 @@ def main():
     session_key = f"{namespace}:state"
 
     lease_a = RunnerLeaseManager(
-        storage, lease_seconds=30, heartbeat_interval=10, owner=owner_a
+        storage, lease_seconds=180, heartbeat_interval=30, owner=owner_a
     )
     lease_b = RunnerLeaseManager(
-        storage, lease_seconds=30, heartbeat_interval=10, owner=owner_b
+        storage, lease_seconds=180, heartbeat_interval=30, owner=owner_b
     )
     manager_a = None
     manager_b = None
