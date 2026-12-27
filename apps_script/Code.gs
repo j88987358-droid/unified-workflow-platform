@@ -7,11 +7,14 @@
  * The API itself authenticates every POST using UWP_API_TOKEN.
  */
 function doPost(e) {
-  var lock = LockService.getScriptLock();
+  // Keep lock initialization inside try so Apps Script service errors are
+  // converted into a JSON API response instead of an unhandled execution failure.
+  var lock = null;
   var requestStartedAt = Date.now();
   var lockWaitMs = null;
   var action = 'unknown';
   try {
+    lock = LockService.getScriptLock();
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
@@ -33,7 +36,7 @@ function doPost(e) {
     console.log(JSON.stringify({event: 'uwp_api_request_failed', action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
     return json_({ success: false, error: safeError_(err) });
   } finally {
-    try { if (lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
+    try { if (lock && lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
   }
 }
 
