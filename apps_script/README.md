@@ -12,14 +12,14 @@ This directory contains the server-side Web App endpoint consumed by `platform_c
 4. Deploy → New deployment → Web app:
    - Execute as: **Me**.
    - Who has access: **Anyone** (the endpoint authenticates POST bodies using the secret token).
-5. Copy the `/exec` URL into GitHub Actions secret `GOOGLE_APPS_SCRIPT_URL` and the same token into `GOOGLE_APPS_SCRIPT_TOKEN`.
+5. Copy the `/exec` URL into GitHub Actions secret `GOOGLE_APPS_SCRIPT_URL` and the same token into `UWP_API_TOKEN`.
 6. Run the repository's Apps Script live-storage workflow only after both secrets are configured.
 
 The API creates `Persistence`, `ExecutionLeases`, `RunnerLease`, `MonitoredItems`, and `AnalysisResults` tabs on first use. ScriptLock serializes reads/writes and lease transitions within this Apps Script project. Do not deploy a second independent Apps Script project against the same spreadsheet: ScriptLock is scoped to a script project, not globally across projects.
 
 ## Actions
 
-`ping`, `get`, `get_versioned`, `compare_and_set`, `set`, `delete`, `lease_start`, `lease_heartbeat`, `lease_check`, `lease_inspect`, `lease_release`.
+`ping`, `get`, `get_versioned`, `compare_and_set`, `fenced_compare_and_set`, `set`, `delete`, `lease_start`, `lease_heartbeat`, `lease_check`, `lease_inspect`, `lease_release`, `runner_lease_acquire`, `runner_lease_heartbeat`, `runner_lease_check`, `runner_lease_release`, `monitor_upsert`, and `monitor_analysis_upsert`.
 
 `get_versioned` returns a value and revision. `compare_and_set` checks the expected revision and writes the new value while holding the project ScriptLock. `AppsScriptStorage.atomic_update()` uses this compare-and-set operation with bounded retries; `PersistentTaskManager` automatically uses the adapter's `atomic_update` method. Use this Apps Script adapter for shared multi-runner task storage. The direct Google Sheets API adapter only offers process-local locking and is not a distributed concurrency solution. Existing Persistence rows are upgraded with a `revision` column on first access.
 
