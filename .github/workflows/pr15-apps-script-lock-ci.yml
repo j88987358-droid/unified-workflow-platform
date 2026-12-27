@@ -1,6 +1,14 @@
 name: PR 15 Apps Script Lock Regression CI
 
 on:
+  push:
+    branches:
+      - fix/apps-script-lock-init-error-diagnostics
+    paths:
+      - "apps_script/Code.gs"
+      - "tests/apps_script_backend.test.js"
+      - "apps_script/README.md"
+      - ".github/workflows/pr15-apps-script-lock-ci.yml"
   pull_request:
     branches:
       - fix/staging-validation-lease-window
@@ -14,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr15-apps-script-lock-ci-${{ github.event.pull_request.number }}
+  group: pr15-apps-script-lock-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
