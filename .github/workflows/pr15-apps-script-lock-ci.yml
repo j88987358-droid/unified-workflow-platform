@@ -1,0 +1,32 @@
+name: PR 15 Apps Script Lock Regression CI
+
+on:
+  pull_request:
+    branches:
+      - fix/staging-validation-lease-window
+    paths:
+      - "apps_script/Code.gs"
+      - "tests/apps_script_backend.test.js"
+      - "apps_script/README.md"
+      - ".github/workflows/pr15-apps-script-lock-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr15-apps-script-lock-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  apps-script-lock-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pull request
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Apps Script backend regression tests
+        run: node --test tests/apps_script_backend.test.js
