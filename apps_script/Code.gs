@@ -6,6 +6,14 @@
  * Deploy as a Web App, execute as the deploying account, access: Anyone.
  * The API itself authenticates every POST using UWP_API_TOKEN.
  */
+// Change this value for every reviewed Apps Script backend release.
+var UWP_API_BUILD = 'uwp-html-diagnostics-2026-12-28-v1';
+
+// Public, read-only deployment probe. It exposes no spreadsheet data or secrets.
+function doGet(e) {
+  return json_({ success: true, status: 'CONNECTED', api_build: UWP_API_BUILD, probe: 'GET' });
+}
+
 function doPost(e) {
   // Keep lock initialization inside try so Apps Script service errors are
   // converted into a JSON API response instead of an unhandled execution failure.
@@ -13,14 +21,16 @@ function doPost(e) {
   var requestStartedAt = Date.now();
   var lockWaitMs = null;
   var action = 'unknown';
+  var requestId = 'unavailable';
   try {
+    requestId = Utilities.getUuid();
     lock = LockService.getScriptLock();
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
     action = String(body.action || 'unknown');
     if (!expectedToken || !constantTimeEquals_(String(body.token || ''), expectedToken)) {
-      return json_({ success: false, error: 'UNAUTHORIZED' });
+      return json_({ success: false, error: 'UNAUTHORIZED', request_id: requestId, api_build: UWP_API_BUILD });
     }
 
     lock.waitLock(30000);
@@ -30,11 +40,13 @@ function doPost(e) {
     if (!spreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
     var ss = SpreadsheetApp.openById(spreadsheetId);
     var result = dispatch_(ss, body);
-    console.log(JSON.stringify({event: 'uwp_api_request', action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
+    console.log(JSON.stringify({event: 'uwp_api_request', request_id: requestId, api_build: UWP_API_BUILD, action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
+    result.request_id = requestId;
+    result.api_build = UWP_API_BUILD;
     return json_(result);
   } catch (err) {
-    console.log(JSON.stringify({event: 'uwp_api_request_failed', action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
-    return json_({ success: false, error: safeError_(err) });
+    console.log(JSON.stringify({event: 'uwp_api_request_failed', request_id: requestId, api_build: UWP_API_BUILD, action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
+    return json_({ success: false, error: safeError_(err), request_id: requestId, api_build: UWP_API_BUILD });
   } finally {
     try { if (lock && lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
   }
