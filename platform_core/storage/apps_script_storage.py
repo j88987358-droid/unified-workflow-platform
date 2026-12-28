@@ -123,11 +123,27 @@ class AppsScriptStorage:
                 from urllib.parse import urlsplit
                 final_host = urlsplit(getattr(response, "url", "")).netloc or "unknown"
                 if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                    import hashlib
+                    import re
+                    body = getattr(response, "text", "") or ""
+                    title_match = re.search(r"<title[^>]*>(.*?)</title>", body, re.IGNORECASE | re.DOTALL)
+                    title = re.sub(r"\\s+", " ", title_match.group(1)).strip().lower() if title_match else ""
+                    if "google accounts" in title or "sign in" in title:
+                        title_class = "google_sign_in"
+                    elif "apps script" in title:
+                        title_class = "apps_script_page"
+                    elif "error" in title or "exception" in title:
+                        title_class = "error_page"
+                    else:
+                        title_class = "other_or_missing"
+                    body_fingerprint = hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:16]
                     print(
                         "Apps Script non_json_response "
                         f"action={action} status={response.status_code} "
                         f"content_type={content_type or 'missing'} "
                         f"final_host={final_host} redirect_count={redirect_count} "
+                        f"html_title_class={title_class} body_chars={len(body)} "
+                        f"body_sha256_16={body_fingerprint} "
                         f"elapsed={time.monotonic() - started:.2f}s"
                     )
                 raise RuntimeError("Storage API returned non-JSON response")
