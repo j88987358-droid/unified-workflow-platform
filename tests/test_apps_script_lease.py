@@ -39,7 +39,7 @@ class MockSession:
     
     def get(self, url, **kwargs):
         self.get_calls.append({"url": url, "kwargs": kwargs})
-        return self.response
+        return self.response if isinstance(self.response, MockResponse) else MockResponse(self.response, url=url)
 
 
 @pytest.fixture
@@ -158,3 +158,55 @@ def test_fenced_atomic_update_rejects_boolean_fencing_tokens_before_request(stor
         )
 
     assert session.calls == []
+
+
+def test_apps_script_302_redirect_is_followed_as_get(storage):
+    instance, session = storage
+
+    class RedirectSession(MockSession):
+        def post(self, url, json, **kwargs):
+            self.calls.append({"url": url, "payload": json, "kwargs": kwargs})
+            return MockResponse(
+                None, status_code=302,
+                headers={"Location": "https://script.googleusercontent.com/macros/echo?user_content_key=test", "Content-Type": "text/html"},
+                url=url,
+            )
+
+        def get(self, url, **kwargs):
+            self.get_calls.append({"url": url, "kwargs": kwargs})
+            return MockResponse(
+                {"success": True, "status": "CONNECTED"},
+                url=url,
+            )
+
+    redirect_session = RedirectSession()
+    redirected = AppsScriptStorage(
+        url="https://script.google.com/macros/s/test/exec",
+        token="test-token",
+        session=redirect_session,
+    )
+
+    assert redirected.health_check() is True
+    assert redirect_session.calls[0]["kwargs"]["allow_redirects"] is False
+    assert redirect_session.get_calls[0]["url"].startswith("https://script.googleusercontent.com/")
+    assert redirect_session.get_calls[0]["kwargs"]["allow_redirects"] is False
+
+
+def test_apps_script_rejects_redirect_to_unexpected_host(storage):
+    instance, session = storage
+
+    class UnsafeRedirectSession(MockSession):
+        def post(self, url, json, **kwargs):
+            return MockResponse(
+                None, status_code=302,
+                headers={"Location": "https://example.com/steal", "Content-Type": "text/html"},
+                url=url,
+            )
+
+    unsafe = AppsScriptStorage(
+        url="https://script.google.com/macros/s/test/exec",
+        token="test-token",
+        session=UnsafeRedirectSession(),
+    )
+    with pytest.raises(RuntimeError, match="unexpected host"):
+        unsafe.health_check()
