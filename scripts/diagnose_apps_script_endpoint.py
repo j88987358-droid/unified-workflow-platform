@@ -214,6 +214,15 @@ def main():
         )
         return finish(report, 0)
     finally:
+        try:
+            cleanup = api.call("delete", key=key)
+            print("Diagnostic key cleanup: " + json.dumps({
+                "json_valid": cleanup.get("json_valid"),
+                "api_success": cleanup.get("api_success"),
+                "deleted": (cleanup.get("data") or {}).get("deleted"),
+            }, sort_keys=True))
+        except Exception as exc:
+            print("Diagnostic key cleanup failed: " + type(exc).__name__)
         if lease_token is not None:
             try:
                 release = api.call(
