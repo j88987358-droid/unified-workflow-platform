@@ -5,23 +5,28 @@ from platform_core.storage.apps_script_storage import AppsScriptStorage
 
 class MockResponse:
 
-    def __init__(self, data):
+    def __init__(self, data=None, status_code=200, headers=None, url="https://script.google.com/macros/s/test/exec"):
         self.data = data
+        self.status_code = status_code
+        self.headers = headers or {"Content-Type": "application/json"}
+        self.url = url
+        self.text = ""
 
     def raise_for_status(self):
         pass
 
     def json(self):
+        if self.data is None:
+            raise ValueError("No JSON body")
         return self.data
 
 
 class MockSession:
 
     def __init__(self, response=None):
-        self.response = response or {
-            "success": True
-        }
+        self.response = response or {"success": True}
         self.calls = []
+        self.get_calls = []
 
     def post(self, url, json, **kwargs):
         self.calls.append({
@@ -31,6 +36,10 @@ class MockSession:
         })
 
         return MockResponse(self.response)
+    
+    def get(self, url, **kwargs):
+        self.get_calls.append({"url": url, "kwargs": kwargs})
+        return self.response
 
 
 @pytest.fixture
