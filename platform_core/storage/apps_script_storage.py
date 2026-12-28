@@ -62,77 +62,114 @@ class AppsScriptStorage:
         self.session = session or requests.Session()
         self._monitoring_fencing_context = None
 
-    def _request(self, action, key=None, value=None, **extra):
-        payload = {
-            "token": self.token,
-            "action": action
-        }
+    def _post_with_google_redirects(self, payload):
+        """POST to Apps Script and explicitly follow its ContentService redirect.
 
+        Apps Script commonly returns a 302 to script.googleusercontent.com.
+        Requests normally rewrites a POST to GET for 302/303; doing that
+        explicitly makes the behavior observable and bounds redirect handling.
+        """
+        from urllib.parse import urljoin, urlsplit
+
+        response = self.session.post(
+            self.url,
+            json=payload,
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
+        redirects = 0
+        while response.status_code in (301, 302, 303, 307, 308):
+            if redirects >= 5:
+                raise RuntimeError("Apps Script redirect limit exceeded")
+            location = response.headers.get("Location")
+            if not location:
+                raise RuntimeError("Apps Script redirect response omitted Location")
+            target = urljoin(getattr(response, "url", self.url), location)
+            parsed = urlsplit(target)
+            if parsed.scheme != "https" or parsed.netloc not in {
+                "script.google.com", "script.googleusercontent.com"
+            }:
+                raise RuntimeError(
+                    "Apps Script redirected to an unexpected host "
+                    f"(host={parsed.netloc or 'unknown'})"
+                )
+            redirects += 1
+            if response.status_code in (301, 302, 303):
+                response = self.session.get(
+                    target, timeout=self.timeout, allow_redirects=False
+                )
+            else:
+                response = self.session.post(
+                    target, json=payload, timeout=self.timeout,
+                    allow_redirects=False,
+                )
+        return response, redirects
+
+    def _request(self, action, key=None, value=None, **extra):
+        payload = {"token": self.token, "action": action}
         if key is not None:
             payload["key"] = key
-
         if value is not None:
             payload["value"] = value
-
         payload.update(extra)
 
         started = time.monotonic()
+        response = None
         try:
-            response = self.session.post(
-                self.url,
-                json=payload,
-                timeout=self.timeout,
-                allow_redirects=True
-            )
-
+            response, redirect_count = self._post_with_google_redirects(payload)
             response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "json" not in content_type:
+                from urllib.parse import urlsplit
+                final_host = urlsplit(getattr(response, "url", "")).netloc or "unknown"
+                if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                    print(
+                        "Apps Script non_json_response "
+                        f"action={action} status={response.status_code} "
+                        f"content_type={content_type or 'missing'} "
+                        f"final_host={final_host} redirect_count={redirect_count} "
+                        f"elapsed={time.monotonic() - started:.2f}s"
+                    )
+                raise RuntimeError("Storage API returned non-JSON response")
             result = response.json()
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
-                print(f"Apps Script action={action} elapsed={time.monotonic() - started:.2f}s")
-
+                print(
+                    f"Apps Script action={action} status={response.status_code} "
+                    f"redirect_count={redirect_count} "
+                    f"elapsed={time.monotonic() - started:.2f}s"
+                )
         except ValueError as exc:
-            # requests JSONDecodeError can also inherit RequestException.
-            # Catch it first and report only safe response metadata.
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
                 from urllib.parse import urlsplit
-
-                response_obj = locals().get("response")
-                final_url = getattr(response_obj, "url", "") if response_obj else ""
+                final_url = getattr(response, "url", "") if response else ""
                 parsed = urlsplit(final_url)
-                history = getattr(response_obj, "history", []) if response_obj else []
                 print(
                     "Apps Script invalid_json "
                     f"action={action} "
-                    f"status={getattr(response_obj, 'status_code', 'unknown')} "
-                    f"content_type={getattr(response_obj, 'headers', {}).get('Content-Type', 'unknown')} "
+                    f"status={getattr(response, 'status_code', 'unknown')} "
+                    f"content_type={getattr(response, 'headers', {}).get('Content-Type', 'unknown')} "
                     f"final_host={parsed.netloc or 'unknown'} "
-                    f"redirect_count={len(history)} "
                     f"elapsed={time.monotonic() - started:.2f}s"
                 )
-            raise RuntimeError(
-                "Storage API returned invalid JSON"
-            ) from exc
-
+            raise RuntimeError("Storage API returned invalid JSON") from exc
         except requests.RequestException as exc:
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
-                print(f"Apps Script action={action} failed_after={time.monotonic() - started:.2f}s error_type={type(exc).__name__}")
+                print(
+                    f"Apps Script action={action} "
+                    f"failed_after={time.monotonic() - started:.2f}s "
+                    f"error_type={type(exc).__name__}"
+                )
             raise RuntimeError(
                 f"Storage network error: {type(exc).__name__}"
             ) from exc
 
         if not isinstance(result, dict):
-            raise RuntimeError(
-                "Storage API returned an invalid response"
-            )
-
+            raise RuntimeError("Storage API returned an invalid response")
         if not result.get("success"):
-            # Include the operation name in failures so staging diagnostics can
-            # identify which backend action is missing without exposing secrets.
             api_error = result.get("error", "Storage API operation failed")
             raise RuntimeError(
                 f"Storage API action '{action}' failed: {api_error}"
             )
-
         return result
 
     # Existing storage operations
@@ -206,7 +243,10 @@ class AppsScriptStorage:
                 # its JSON response. Never blindly replay an ambiguous CAS:
                 # read the versioned key first and accept only an observed
                 # revision advance containing the exact intended value.
-                if str(exc) != "Storage API returned invalid JSON":
+                if str(exc) not in {
+                    "Storage API returned invalid JSON",
+                    "Storage API returned non-JSON response",
+                }:
                     raise
                 confirmed = self._request("get_versioned", key=key)
                 confirmed_revision = confirmed.get("revision", 0)
@@ -216,9 +256,12 @@ class AppsScriptStorage:
                     and confirmed.get("value") == updated_value
                 ):
                     return updated_value
-                # The write was not observed. Re-read and recompute on the
-                # next bounded attempt; this also handles a concurrent CAS.
-                continue
+                # A non-JSON response is ambiguous: do not replay a CAS write.
+                # The read-back did not prove it committed, so fail once with
+                # a clear diagnostic rather than issuing duplicate writes.
+                raise RuntimeError(
+                    "Fenced CAS response was ambiguous; read-back did not confirm the write"
+                ) from exc
             if result.get("updated"):
                 return updated_value
             if not result.get("conflict"):
