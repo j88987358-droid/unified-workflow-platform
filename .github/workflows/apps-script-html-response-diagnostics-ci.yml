@@ -1,0 +1,51 @@
+name: Apps Script HTML Response Diagnostics CI
+
+on:
+  push:
+    branches:
+      - fix/apps-script-html-response-diagnostics-v1
+    paths:
+      - "apps_script/Code.gs"
+      - "platform_core/storage/apps_script_storage.py"
+      - "tests/test_apps_script_lease.py"
+      - ".github/workflows/apps-script-html-response-diagnostics-ci.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "apps_script/Code.gs"
+      - "platform_core/storage/apps_script_storage.py"
+      - "tests/test_apps_script_lease.py"
+      - ".github/workflows/apps-script-html-response-diagnostics-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest requests
+      - name: Run Apps Script storage regression tests
+        run: python -m pytest -q tests/test_apps_script_lease.py
+      - name: Compile Python adapter
+        run: python -m py_compile platform_core/storage/apps_script_storage.py
+      - name: Check Apps Script backend marker and JSON handlers
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          source = Path("apps_script/Code.gs").read_text(encoding="utf-8")
+          required = ["UWP_API_BUILD", "function doGet", "function doPost", "function json_"]
+          missing = [item for item in required if item not in source]
+          if missing:
+              raise SystemExit("Missing Apps Script diagnostics markers: " + ", ".join(missing))
+          print("Apps Script diagnostics markers present")
+          PY
