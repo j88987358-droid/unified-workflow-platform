@@ -210,3 +210,28 @@ def test_apps_script_rejects_redirect_to_unexpected_host(storage):
     )
     with pytest.raises(RuntimeError, match="unexpected host"):
         unsafe.health_check()
+
+
+def test_non_json_response_diagnostics_classify_html_without_logging_body(storage, monkeypatch, capsys):
+    instance, session = storage
+    monkeypatch.setenv("UWP_STORAGE_DIAGNOSTICS", "true")
+
+    class HtmlResponse(MockResponse):
+        def __init__(self):
+            super().__init__(None, headers={"Content-Type": "text/html; charset=utf-8"})
+            self.text = "<html><head><title>Google Accounts</title></head><body>private marker</body></html>"
+
+    class HtmlSession(MockSession):
+        def post(self, url, json, **kwargs):
+            self.calls.append({"url": url, "payload": json, "kwargs": kwargs})
+            return HtmlResponse()
+
+    instance.session = HtmlSession()
+    with pytest.raises(RuntimeError, match="non-JSON"):
+        instance.health_check()
+
+    output = capsys.readouterr().out
+    assert "html_title_class=google_sign_in" in output
+    assert "body_sha256_16=" in output
+    assert "private marker" not in output
+    assert "test-token" not in output
