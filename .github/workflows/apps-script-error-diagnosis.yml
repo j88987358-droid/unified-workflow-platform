@@ -1,0 +1,66 @@
+name: Apps Script Error Diagnosis
+
+on:
+  workflow_dispatch:
+    inputs:
+      approve_staging_diagnostic:
+        description: "Approve one isolated diagnostic write/delete and runner lease operation on STAGING only"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-live-staging-recovery-e2e
+  cancel-in-progress: false
+
+jobs:
+  diagnosis:
+    if: inputs.approve_staging_diagnostic == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout diagnostic code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install HTTP dependency
+        run: python -m pip install --upgrade requests
+
+      - name: Verify staging secrets are configured
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
+        run: |
+          test -n "$STAGING_APPS_SCRIPT_URL" || (echo "Missing GOOGLE_APPS_SCRIPT_URL secret" && exit 1)
+          test -n "$STAGING_APPS_SCRIPT_TOKEN" || (echo "Missing UWP_API_TOKEN secret" && exit 1)
+          echo "Staging credentials are present; values are not printed."
+
+      - name: Diagnose Apps Script endpoint and fenced CAS
+        env:
+          STAGING_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.UWP_API_TOKEN }}
+        run: python scripts/diagnose_apps_script_endpoint.py
+
+      - name: Upload sanitized diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apps-script-diagnostic-report
+          path: diagnostics/apps-script-diagnostic-report.json
+          if-no-files-found: warn
+
+  approval-not-selected:
+    if: inputs.approve_staging_diagnostic != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain safe default
+        run: echo "No diagnostic request was sent. Re-run manually and explicitly approve the isolated STAGING diagnostic."
