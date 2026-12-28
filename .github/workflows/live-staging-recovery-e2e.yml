@@ -6,7 +6,7 @@ on:
       validation_ref:
         description: "Feature branch containing the staging validation script"
         required: true
-        default: "work/p1-global-fencing-enforcement"
+        default: "fix/staging-validation-lease-window"
         type: string
       approve_staging_writes:
         description: "Approve isolated writes to the STAGING Apps Script backend (never production)"
