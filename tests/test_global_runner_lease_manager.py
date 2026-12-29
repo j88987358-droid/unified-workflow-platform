@@ -82,3 +82,35 @@ def test_stale_runner_cannot_check_or_release_successor_lease():
         assert successor.check() is True
     finally:
         successor.release()
+
+
+def test_release_attempts_server_release_when_heartbeat_stop_raises(monkeypatch):
+    storage = SharedLeaseStorage()
+    manager = GlobalRunnerLeaseManager(storage, owner="runner-stop-error")
+    manager.start()
+
+    def fail_stop():
+        raise RuntimeError("heartbeat thread did not stop")
+
+    monkeypatch.setattr(manager, "stop", fail_stop)
+    with pytest.raises(RuntimeError, match="heartbeat thread did not stop"):
+        manager.release()
+
+    assert storage.owner is None
+    assert storage.context is None
+
+
+def test_start_releases_lease_when_fencing_context_setup_fails():
+    storage = SharedLeaseStorage()
+
+    def fail_context(owner, token):
+        raise RuntimeError("cannot set fence context")
+
+    storage.set_monitoring_fencing_context = fail_context
+    manager = GlobalRunnerLeaseManager(storage, owner="runner-context-error")
+
+    with pytest.raises(RuntimeError, match="cannot set fence context"):
+        manager.start()
+
+    assert storage.owner is None
+    assert storage.context is None
