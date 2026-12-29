@@ -133,7 +133,7 @@ class PublicSourceScheduler:
                 "backoff_seconds": backoff,
             })
             for field in (
-                "cursor", "next_cursor", "since", "fromdate", "created_at_i",
+                "cursor", "next_cursor", "since", "fromdate", "created_at_i", "max_created_at_i",
                 "max_updated_at_epoch", "max_creation_date", "last_status_id",
                 "etag", "last_modified", "last_event_id",
             ):
