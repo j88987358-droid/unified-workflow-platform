@@ -189,33 +189,34 @@ class ExecutionEngine:
         return self._execute_running_task(task)
 
     def process_pending_tasks(self, max_tasks=100):
-        if max_tasks < 1:
-            raise ValueError("max_tasks must be positive")
+        with self._global_runner_scope():
+            if max_tasks < 1:
+                raise ValueError("max_tasks must be positive")
 
-        results = []
+            results = []
 
-        for _ in range(max_tasks):
-            task = self.task_manager.get_next_pending_task()
+            for _ in range(max_tasks):
+                task = self.task_manager.get_next_pending_task()
 
-            if task is None:
-                break
+                if task is None:
+                    break
 
-            result = self.execute_task(task["task_id"])
+                result = self.execute_task(task["task_id"])
+                results.append(result)
 
-            results.append(result)
-
-        return results
+            return results
 
     def process_due_retries(self):
-        due_tasks = self.retry_controller.process_due_retries()
+        with self._global_runner_scope():
+            due_tasks = self.retry_controller.process_due_retries()
 
-        results = []
+            results = []
 
-        for task in due_tasks:
-            result = self._execute_running_task(task)
-            results.append(result)
+            for task in due_tasks:
+                result = self._execute_running_task(task)
+                results.append(result)
 
-        return results
+            return results
 
     def run_once(self, max_tasks=100):
         with self._global_runner_scope():
