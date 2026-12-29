@@ -15,6 +15,7 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 
 from platform_core.execution.execution_engine import ExecutionEngine
 from platform_core.execution.lease_manager import ExecutionLeaseManager
+from platform_core.execution.global_runner_lease_manager import GlobalRunnerLeaseManager
 
 
 class WorkerHealthProbe:
@@ -56,6 +57,26 @@ class ArchitectureRuntime:
         )
 
         return ExecutionLeaseManager(
+            storage=self.storage,
+            lease_seconds=180,
+            heartbeat_interval=60,
+            owner=owner,
+        )
+
+    def _create_global_runner_lease_manager(self):
+        required = (
+            "runner_lease_acquire",
+            "runner_lease_heartbeat",
+            "runner_lease_check",
+            "runner_lease_release",
+        )
+        if not all(callable(getattr(self.storage, name, None)) for name in required):
+            return None
+
+        run_id = os.environ.get("GITHUB_RUN_ID", "local")
+        run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+        owner = f"runner-{run_id}-attempt-{run_attempt}-{uuid.uuid4().hex}"
+        return GlobalRunnerLeaseManager(
             storage=self.storage,
             lease_seconds=180,
             heartbeat_interval=60,
@@ -118,6 +139,7 @@ class ArchitectureRuntime:
             retry_controller=self.retry_controller,
             worker_manager=self.worker_manager,
             lease_manager_factory=self._create_lease_manager,
+            global_runner_lease_factory=self._create_global_runner_lease_manager,
         )
 
         self.orchestrator = ExecutionOrchestrator(
@@ -192,13 +214,14 @@ class ArchitectureRuntime:
     def run_once(self, max_tasks=100):
         self._require_initialized()
 
-        recovery_results = (
-            self.recovery_controller.recover_stale_tasks()
-        )
+        with self.execution_engine._global_runner_scope():
+            recovery_results = (
+                self.recovery_controller.recover_stale_tasks()
+            )
 
-        execution_results = self.execution_engine.run_once(
-            max_tasks=max_tasks
-        )
+            execution_results = self.execution_engine.run_once(
+                max_tasks=max_tasks
+            )
 
         return {
             "recovery_results": recovery_results,
