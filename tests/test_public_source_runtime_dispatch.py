@@ -131,6 +131,19 @@ def test_runtime_initializes_all_seven_configured_workers_without_polling():
         def runner_lease_release(self, owner, fencing_token):
             return {"released": True}
 
+        def set_monitoring_fencing_context(self, owner, fencing_token):
+            self.fencing_context = (owner, fencing_token)
+
+        def clear_monitoring_fencing_context(self):
+            self.fencing_context = None
+
+        def fenced_atomic_update_current(self, key, updater, max_retries=10):
+            if not getattr(self, "fencing_context", None):
+                raise RuntimeError("fencing context required")
+            updated = updater(self.get(key))
+            self.set(key, updated)
+            return updated
+
     runtime = ArchitectureRuntime(storage=SourceMemoryStorage())
     runtime.initialize()
     try:
