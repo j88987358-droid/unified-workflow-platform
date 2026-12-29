@@ -219,6 +219,9 @@ class ArchitectureRuntime:
                 self.public_source_config = json.load(config_file)
             source_storage_ready = (
                 self._supports_global_runner_lease()
+                and callable(getattr(self.storage, "set_monitoring_fencing_context", None))
+                and callable(getattr(self.storage, "clear_monitoring_fencing_context", None))
+                and callable(getattr(self.storage, "fenced_atomic_update_current", None))
                 and callable(getattr(self.storage, "monitor_upsert", None))
                 and callable(getattr(self.storage, "monitor_analysis_upsert", None))
             )
