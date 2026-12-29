@@ -22,10 +22,10 @@ jobs:
       STAGING_APPS_SCRIPT_TOKEN: ${{ secrets.STAGING_APPS_SCRIPT_TOKEN }}
       UWP_STORAGE_DIAGNOSTICS: "true"
     steps:
-      - name: Checkout isolated feature branch
+      - name: Checkout main branch
         uses: actions/checkout@v4
         with:
-          ref: work/p1-global-fencing-enforcement
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
