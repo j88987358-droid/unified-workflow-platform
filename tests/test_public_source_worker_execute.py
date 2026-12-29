@@ -95,6 +95,9 @@ class StorageStub:
         self.records[key] = dict(record)
         return {"inserted": inserted, "updated": not inserted}
 
+    def monitor_analysis_upsert(self, record):
+        return {"inserted": True}
+
 
 class FakeResponse:
     status_code = 200
