@@ -3,7 +3,7 @@ name: Staging Apps Script Read-Only Connectivity Diagnostic
 on:
   push:
     branches:
-      - work/p1-global-fencing-enforcement
+      - integration/storage-monitoring-fencing-compat
     paths:
       - ".github/workflows/staging-storage-readonly-diagnostic.yml"
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: work/p1-global-fencing-enforcement
+          ref: integration/storage-monitoring-fencing-compat
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
