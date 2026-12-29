@@ -17,7 +17,8 @@ on:
       - "tests/test_public_source_worker_execute.py"
       - "tests/test_global_runner_lease_manager.py"
       - "tests/test_execution_engine_global_runner_lease.py"
-      - "tests/test_architecture_runtime_global_lease.py"
+      - "tests/test_architecture_runtime_global_lease.py tests/test_public_source_scheduler.py"
+      - "tests/test_public_source_scheduler.py"
       - ".github/workflows/public-source-worker-integration.yml"
 
 permissions:
