@@ -47,14 +47,23 @@ def validate_heartbeat(storage, validation_id):
     try:
         acquired = manager.acquire()
         token = acquired["fencing_token"]
-        # Allow at least two heartbeat intervals to elapse.
-        time.sleep(12)
+        # Poll for heartbeat renewals instead of assuming thread scheduling
+        # completes two renewals within a fixed 12-second sleep.
+        deadline = time.monotonic() + 40
+        observed = 0
+        while time.monotonic() < deadline:
+            with count_lock:
+                observed = heartbeat_count
+            if observed >= 2:
+                break
+            time.sleep(1)
         manager.check()
         with count_lock:
             observed = heartbeat_count
         if observed < 2:
             raise RuntimeError(
-                f"Expected at least two successful heartbeats; observed {observed}"
+                "Heartbeat renewal timeout: expected at least two successful "
+                f"renewals within 40 seconds; observed {observed}"
             )
         log(
             "runner_heartbeat_renewal_passed",
