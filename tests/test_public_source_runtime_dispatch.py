@@ -119,6 +119,18 @@ def test_runtime_initializes_all_seven_configured_workers_without_polling():
         def monitor_analysis_upsert(self, record):
             return {"inserted": True}
 
+        def runner_lease_acquire(self, owner, lease_seconds=180):
+            return {"acquired": True, "fencing_token": 1}
+
+        def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+            return {"renewed": True, "valid": True}
+
+        def runner_lease_check(self, owner, fencing_token):
+            return {"valid": True}
+
+        def runner_lease_release(self, owner, fencing_token):
+            return {"released": True}
+
     runtime = ArchitectureRuntime(storage=SourceMemoryStorage())
     runtime.initialize()
     try:
@@ -135,5 +147,16 @@ def test_runtime_initializes_all_seven_configured_workers_without_polling():
         assert expected.issubset(set(runtime.worker_manager.workers))
         assert runtime.public_source_scheduler is not None
         assert runtime.public_source_dispatcher is not None
+    finally:
+        runtime.shutdown()
+
+
+def test_default_in_memory_runtime_remains_usable_without_source_storage_capabilities():
+    runtime = ArchitectureRuntime()
+    runtime.initialize()
+    try:
+        assert runtime.public_source_workers == []
+        assert runtime.public_source_scheduler is None
+        assert runtime.public_source_dispatcher is None
     finally:
         runtime.shutdown()
