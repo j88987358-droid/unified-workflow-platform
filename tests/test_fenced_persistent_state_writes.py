@@ -5,6 +5,8 @@ import pytest
 from platform_core.monitoring.public_source_scheduler import PublicSourceScheduler
 from platform_core.task_queue.persistent_task_manager import PersistentTaskManager
 from platform_core.task_queue.task_lifecycle_manager import TaskLifecycleManager
+from platform_core.task_queue.retry_controller import RetryController
+from platform_core.task_queue.recovery_controller import RecoveryController
 
 
 class FencedMemoryStorage:
@@ -93,3 +95,38 @@ def test_task_lifecycle_transition_uses_fenced_storage():
     with pytest.raises(RuntimeError, match="rejected"):
         lifecycle.mark_success(task["task_id"])
     assert manager.get_task(task["task_id"])["status"] == "RUNNING"
+
+
+def test_retry_metadata_update_uses_current_fencing_context():
+    storage = FencedMemoryStorage()
+    storage.set_monitoring_fencing_context("runner-a", 4)
+    manager = PersistentTaskManager(storage)
+    task = manager.create_task("github_worker")
+    lifecycle = TaskLifecycleManager(manager)
+    lifecycle.mark_running(task["task_id"])
+    lifecycle.mark_failed(task["task_id"])
+    retry = RetryController(manager, base_delay_seconds=1)
+    updated = retry.handle_failure(task["task_id"], error="temporary")
+    assert updated["status"] == "RETRY"
+    assert updated["last_error"] == "temporary"
+    assert updated["backoff_seconds"] == 1
+
+
+def test_recovery_event_write_requires_current_fencing_context():
+    storage = FencedMemoryStorage()
+    manager = PersistentTaskManager(storage)
+    lifecycle = TaskLifecycleManager(manager)
+    retry = RetryController(manager)
+    recovery = RecoveryController(manager, lifecycle, retry)
+
+    with pytest.raises(RuntimeError, match="fencing context"):
+        recovery._record_event("task-1", "RECOVERY_STARTED")
+
+    storage.set_monitoring_fencing_context("runner-a", 4)
+    recovery._record_event("task-1", "RECOVERY_STARTED")
+    assert len(recovery.get_recovery_history("task-1")) == 1
+
+    storage.token = 3
+    with pytest.raises(RuntimeError, match="rejected"):
+        recovery._record_event("task-2", "RECOVERY_STARTED")
+    assert len(recovery.get_recovery_history()) == 1
