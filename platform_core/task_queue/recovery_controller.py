@@ -118,7 +118,6 @@ class RecoveryController:
                 atomic_update(self.RECOVERY_STORAGE_KEY, append_event)
             else:
                 # In-memory storage is used by isolated unit tests.
-                append_event(self.storage.get(self.RECOVERY_STORAGE_KEY))
                 self.storage.set(
                     self.RECOVERY_STORAGE_KEY,
                     append_event(self.storage.get(self.RECOVERY_STORAGE_KEY)),
