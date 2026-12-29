@@ -1,8 +1,4 @@
-"""Persistent, bounded polling schedule state for configured public sources.
-
-This component plans due polls and persists per-source cursors/backoff metadata.
-Execution remains the responsibility of the globally fenced runtime.
-"""
+"""Persistent, bounded polling schedule state for configured public sources."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -38,6 +34,19 @@ class PublicSourceScheduler:
 
     def _key(self, source_id):
         return f"{self.STATE_PREFIX}{source_id}"
+
+    def _update_state(self, source_id, updater):
+        key = self._key(source_id)
+        fenced_update = getattr(self.storage, "fenced_atomic_update_current", None)
+        if callable(fenced_update):
+            return fenced_update(key, updater)
+        atomic_update = getattr(self.storage, "atomic_update", None)
+        if callable(atomic_update):
+            return atomic_update(key, updater)
+        # Simple in-memory stores are used only by isolated unit tests.
+        updated = updater(self.storage.get(key))
+        self.storage.set(key, updated)
+        return updated
 
     @staticmethod
     def _parse_time(value):
@@ -76,20 +85,26 @@ class PublicSourceScheduler:
             raise KeyError(source_id)
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("task_id is required")
-        state = self.get_state(source_id)
-        if state.get("pending_task_id"):
-            raise RuntimeError(f"source already has pending task: {source_id}")
-        state["pending_task_id"] = task_id
-        self.storage.set(self._key(source_id), state)
-        return deepcopy(state)
+
+        def update(current):
+            state = deepcopy(current) if isinstance(current, dict) else {}
+            if state.get("pending_task_id"):
+                raise RuntimeError(f"source already has pending task: {source_id}")
+            state["pending_task_id"] = task_id
+            return state
+        return deepcopy(self._update_state(source_id, update))
 
     def clear_dispatch(self, source_id, task_id):
-        state = self.get_state(source_id)
-        if state.get("pending_task_id") != task_id:
-            raise RuntimeError("task does not own the source dispatch")
-        state.pop("pending_task_id", None)
-        self.storage.set(self._key(source_id), state)
-        return deepcopy(state)
+        if source_id not in self.sources:
+            raise KeyError(source_id)
+
+        def update(current):
+            state = deepcopy(current) if isinstance(current, dict) else {}
+            if state.get("pending_task_id") != task_id:
+                raise RuntimeError("task does not own the source dispatch")
+            state.pop("pending_task_id", None)
+            return state
+        return deepcopy(self._update_state(source_id, update))
 
     def record_poll_result(self, source_id, result, now=None):
         if source_id not in self.sources:
@@ -101,28 +116,28 @@ class PublicSourceScheduler:
             raise ValueError("now must be timezone-aware")
         now = now.astimezone(timezone.utc)
         config = self.sources[source_id]
-        previous = self.get_state(source_id)
         backoff = result.get("backoff_seconds", 0)
         if type(backoff) is not int or backoff < 0:
             backoff = 0
         interval = max(config["target_interval_seconds"], backoff)
         status = str(result.get("poll_status") or ("RATE_LIMITED" if backoff else "SUCCESS"))
-        state = dict(previous)
-        state.update({
-            "source_id": source_id,
-            "last_poll_at": now.isoformat(),
-            "next_poll_at": (now + timedelta(seconds=interval)).isoformat(),
-            "last_status": status,
-            "last_request_count": max(0, int(result.get("request_count", 0) or 0)),
-            "backoff_seconds": backoff,
-        })
-        # Preserve provider cursors and validators without inventing source-specific fields.
-        for field in (
-            "cursor", "next_cursor", "since", "fromdate", "created_at_i",
-            "max_updated_at_epoch", "max_creation_date", "last_status_id",
-            "etag", "last_modified", "last_event_id",
-        ):
-            if field in result and result[field] is not None:
-                state[field] = result[field]
-        self.storage.set(self._key(source_id), state)
-        return deepcopy(state)
+
+        def update(current):
+            state = deepcopy(current) if isinstance(current, dict) else {}
+            state.update({
+                "source_id": source_id,
+                "last_poll_at": now.isoformat(),
+                "next_poll_at": (now + timedelta(seconds=interval)).isoformat(),
+                "last_status": status,
+                "last_request_count": max(0, int(result.get("request_count", 0) or 0)),
+                "backoff_seconds": backoff,
+            })
+            for field in (
+                "cursor", "next_cursor", "since", "fromdate", "created_at_i",
+                "max_updated_at_epoch", "max_creation_date", "last_status_id",
+                "etag", "last_modified", "last_event_id",
+            ):
+                if field in result and result[field] is not None:
+                    state[field] = result[field]
+            return state
+        return deepcopy(self._update_state(source_id, update))
