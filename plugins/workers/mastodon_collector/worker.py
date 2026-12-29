@@ -147,10 +147,13 @@ class MastodonCollectorWorker(BaseWorker):
             "sample_record": sample, "max_creation_date": cursor,
         }
 
-    def _poll(self, base_url, limit):
+    def _poll(self, base_url, limit, since_id=None):
+        params = {"limit": limit}
+        if since_id is not None and str(since_id).strip().isdigit():
+            params["since_id"] = str(since_id).strip()
         response = self.session.get(
             f"{base_url}/api/v1/timelines/public",
-            params={"limit": limit},
+            params=params,
             timeout=(10, 30),
         )
         if response.status_code == 429:
@@ -161,6 +164,7 @@ class MastodonCollectorWorker(BaseWorker):
                 "backoff_seconds": self._retry_after(response.headers.get("Retry-After")),
                 "request_count": 1, "poll_status": "RATE_LIMITED", "http_status": 429,
                 "collection_mode": "poll",
+                "last_status_id": since_id,
             }
         if response.status_code >= 400:
             detail = (response.text or "")[:500].replace("\\n", " ")
@@ -176,7 +180,7 @@ class MastodonCollectorWorker(BaseWorker):
                 raise ValueError("UWP_MASTODON_FALLBACK_TAG must be an alphanumeric hashtag")
             response = self.session.get(
                 f"{base_url}/api/v1/timelines/tag/{tag}",
-                params={"limit": limit},
+                params=params,
                 timeout=(10, 30),
             )
             request_count += 1
@@ -202,6 +206,12 @@ class MastodonCollectorWorker(BaseWorker):
             "backoff_seconds": 0, "request_count": request_count,
             "poll_status": "SUCCESS", "http_status": response.status_code,
             "collection_mode": "poll", "collection_source": collection_source,
+            "last_status_id": max(
+                (str(item.get("id")) for item in statuses
+                 if isinstance(item, dict) and str(item.get("id", "")).isdigit()),
+                key=int,
+                default=since_id,
+            ),
         })
         return result
 
@@ -264,13 +274,13 @@ class MastodonCollectorWorker(BaseWorker):
                 stream_error = type(exc).__name__
             else:
                 stream_error = "NoStreamEvents"
-            fallback = self._poll(base_url, limit)
+            fallback = self._poll(base_url, limit, since_id=data.get("last_status_id"))
             fallback["stream_fallback"] = True
             fallback["stream_error_type"] = stream_error
             return fallback
         if mode != "poll":
             raise ValueError("mode must be 'poll' or 'stream'")
-        return self._poll(base_url, limit)
+        return self._poll(base_url, limit, since_id=data.get("last_status_id"))
 
     def health_check(self):
         return self.repository is not None and self.session is not None
