@@ -178,6 +178,19 @@ class AppsScriptStorage:
             f"Fenced storage update conflict: exceeded {max_retries} retries for {key!r}"
         )
 
+    def fenced_atomic_update_current(self, key, updater, max_retries=10):
+        """Atomically update a key using the active global-runner fencing context."""
+        context = getattr(self, "_monitoring_fencing_context", None)
+        if context is None:
+            raise RuntimeError(
+                "Persistent state writes require an active runner fencing context"
+            )
+        owner, fencing_token = context
+        return self.fenced_atomic_update(
+            key, updater, owner=owner, fencing_token=fencing_token,
+            max_retries=max_retries,
+        )
+
     # Global runner lease API. These actions are serialized by Apps Script.
     def runner_lease_acquire(self, owner, lease_seconds=180):
         return self._request(
