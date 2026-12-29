@@ -23,7 +23,8 @@ on:
       - "tests/test_public_source_task_dispatcher.py"
       - "tests/test_persistent_task_manager.py"
       - "tests/test_fenced_persistent_state_writes.py"
-      - "tests/test_public_source_runtime_dispatch.py"
+      - "tests/test_public_source_runtime_dispatch.py tests/test_public_source_full_runtime_e2e.py"
+      - "tests/test_public_source_full_runtime_e2e.py"
       - ".github/workflows/public-source-worker-integration.yml"
 
 permissions:
