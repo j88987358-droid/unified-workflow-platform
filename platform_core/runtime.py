@@ -354,7 +354,7 @@ class ArchitectureRuntime:
             "recovery_results": recovery_results,
             "execution_results": execution_results,
         }
-        if self.public_source_dispatcher is not None:
+        if getattr(self, "public_source_dispatcher", None) is not None:
             result.update({
                 "source_reconciliation_results": reconciliation_results,
                 "source_dispatch_results": dispatch_results,
