@@ -82,3 +82,45 @@ def test_monitoring_repository_routes_item_through_fenced_storage_adapter():
     assert result["inserted"] is True
     assert ("github", "issue-123") in storage.items
     assert storage.items[("github", "issue-123")]["processing_status"] == "NEW"
+
+
+def test_monitoring_repository_uses_real_storage_adapter_fencing_payload():
+    from platform_core.monitoring.monitoring_repository import MonitoringRepository
+    from platform_core.storage.apps_script_storage import AppsScriptStorage
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"success": True, "inserted": True}
+
+    class Session:
+        def __init__(self):
+            self.payloads = []
+
+        def post(self, url, json, timeout, allow_redirects):
+            self.payloads.append(json)
+            return Response()
+
+    session = Session()
+    storage = AppsScriptStorage(
+        "https://script.google.com/macros/s/test-deployment/exec",
+        "test-token",
+        session=session,
+    )
+    storage.set_monitoring_fencing_context("integration-runner", 77)
+    repository = MonitoringRepository(storage)
+
+    repository.save_item({
+        "source": "github",
+        "source_id": "issue-456",
+        "title": "Fenced adapter test",
+    })
+
+    assert len(session.payloads) == 1
+    payload = session.payloads[0]
+    assert payload["action"] == "monitor_upsert"
+    assert payload["owner"] == "integration-runner"
+    assert payload["fencing_token"] == 77
+    assert payload["record"]["source_id"] == "issue-456"
