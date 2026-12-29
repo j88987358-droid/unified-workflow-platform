@@ -1,0 +1,106 @@
+"""Persistent, bounded polling schedule state for configured public sources.
+
+This component plans due polls and persists per-source cursors/backoff metadata.
+Execution remains the responsibility of the globally fenced runtime.
+"""
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+
+
+class PublicSourceScheduler:
+    STATE_PREFIX = "public_sources:scheduler:"
+
+    def __init__(self, storage, config, clock=None):
+        if storage is None or not all(callable(getattr(storage, name, None)) for name in ("get", "set")):
+            raise TypeError("storage must implement get and set")
+        if not isinstance(config, dict) or not isinstance(config.get("sources"), list):
+            raise ValueError("config must contain a sources list")
+        self.storage = storage
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.sources = {}
+        for item in config["sources"]:
+            if not isinstance(item, dict) or not item.get("id"):
+                raise ValueError("each source requires an id")
+            source_id = str(item["id"])
+            if source_id in self.sources:
+                raise ValueError(f"duplicate source id: {source_id}")
+            interval = item.get("target_interval_seconds")
+            if type(interval) is not int or interval < 1:
+                raise ValueError(f"invalid interval for {source_id}")
+            self.sources[source_id] = deepcopy(item)
+
+    @classmethod
+    def from_file(cls, storage, path="config/public_sources.json", clock=None):
+        config = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls(storage=storage, config=config, clock=clock)
+
+    def _key(self, source_id):
+        return f"{self.STATE_PREFIX}{source_id}"
+
+    @staticmethod
+    def _parse_time(value):
+        if not value:
+            return None
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("scheduler timestamps must include a timezone")
+        return parsed.astimezone(timezone.utc)
+
+    def get_state(self, source_id):
+        if source_id not in self.sources:
+            raise KeyError(source_id)
+        state = self.storage.get(self._key(source_id))
+        return state if isinstance(state, dict) else {}
+
+    def due_sources(self, now=None):
+        now = now or self.clock()
+        if now.tzinfo is None:
+            raise ValueError("now must be timezone-aware")
+        now = now.astimezone(timezone.utc)
+        due = []
+        for source_id, config in self.sources.items():
+            if config.get("enabled") is not True:
+                continue
+            state = self.get_state(source_id)
+            next_poll = self._parse_time(state.get("next_poll_at"))
+            if next_poll is None or next_poll <= now:
+                due.append(deepcopy(config))
+        return due
+
+    def record_poll_result(self, source_id, result, now=None):
+        if source_id not in self.sources:
+            raise KeyError(source_id)
+        if not isinstance(result, dict):
+            raise TypeError("result must be a dictionary")
+        now = now or self.clock()
+        if now.tzinfo is None:
+            raise ValueError("now must be timezone-aware")
+        now = now.astimezone(timezone.utc)
+        config = self.sources[source_id]
+        previous = self.get_state(source_id)
+        backoff = result.get("backoff_seconds", 0)
+        if type(backoff) is not int or backoff < 0:
+            backoff = 0
+        interval = max(config["target_interval_seconds"], backoff)
+        status = str(result.get("poll_status") or ("RATE_LIMITED" if backoff else "SUCCESS"))
+        state = dict(previous)
+        state.update({
+            "source_id": source_id,
+            "last_poll_at": now.isoformat(),
+            "next_poll_at": (now + timedelta(seconds=interval)).isoformat(),
+            "last_status": status,
+            "last_request_count": max(0, int(result.get("request_count", 0) or 0)),
+            "backoff_seconds": backoff,
+        })
+        # Preserve provider cursors and validators without inventing source-specific fields.
+        for field in (
+            "cursor", "next_cursor", "since", "fromdate", "created_at_i",
+            "max_updated_at_epoch", "max_creation_date", "last_status_id",
+            "etag", "last_modified", "last_event_id",
+        ):
+            if field in result and result[field] is not None:
+                state[field] = result[field]
+        self.storage.set(self._key(source_id), state)
+        return deepcopy(state)
