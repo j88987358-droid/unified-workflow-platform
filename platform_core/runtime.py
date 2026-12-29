@@ -333,7 +333,7 @@ class ArchitectureRuntime:
             )
             reconciliation_results = []
             dispatch_results = []
-            if self.public_source_dispatcher is not None:
+            if getattr(self, "public_source_dispatcher", None) is not None:
                 reconciliation_results = (
                     self.public_source_dispatcher.reconcile_pending()
                 )
@@ -345,7 +345,7 @@ class ArchitectureRuntime:
                 max_tasks=max_tasks
             )
             completed_source_results = self._finalize_public_source_tasks()
-            if self.public_source_dispatcher is not None:
+            if getattr(self, "public_source_dispatcher", None) is not None:
                 reconciliation_results.extend(
                     self.public_source_dispatcher.reconcile_pending()
                 )
