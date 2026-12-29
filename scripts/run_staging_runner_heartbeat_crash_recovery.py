@@ -160,14 +160,12 @@ def validate_crash_recovery(storage, validation_id):
         )
     finally:
         successor.release()
-        # Delete only this run's unique test key, while holding the successor fence.
-        storage.fenced_atomic_update(
-            key, lambda _current: None, successor_owner, successor.fencing_token
-        )
+        # This UUID-scoped test key contains no production data.
+        storage.delete(key)
         if storage.get(key) is not None:
             raise RuntimeError("Staging test checkpoint cleanup failed")
         log("runner_heartbeat_crash_recovery_cleanup_passed",
-             validation_id=validation_id)
+            validation_id=validation_id)
 
 
 def main():
