@@ -1,4 +1,5 @@
 name: Public Source Worker Integration
+# Offline suite includes seven-source runtime, cursor, deduplication and retry tests.
 
 on:
   workflow_dispatch:
