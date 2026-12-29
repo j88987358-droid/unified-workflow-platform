@@ -173,7 +173,7 @@ def test_execute_collects_valid_records_and_deduplicates(
 @pytest.mark.parametrize(
     "worker_id,module_path,class_name,task",
     [
-        (entry[0], entry[1], entry[2], entry[5])
+        (entry[0], entry[1], entry[2], entry[4])
         for entry in WORKERS
         if entry[0] in {
             "stackexchange_collector", "discourse_collector",
