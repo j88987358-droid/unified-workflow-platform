@@ -84,3 +84,44 @@ def test_monitoring_fencing_context_can_be_cleared_after_runner_release():
         client.monitor_upsert({"source": "github", "source_id": "1"})
     with pytest.raises(RuntimeError, match="active runner fencing context"):
         client.fenced_atomic_update_current("scheduler:github", lambda value: value)
+
+
+def test_global_runner_lease_manager_sets_and_clears_apps_script_fence(monkeypatch):
+    from platform_core.execution.global_runner_lease_manager import GlobalRunnerLeaseManager
+
+    client = storage()
+    calls = []
+
+    def fake_request(action, **kwargs):
+        calls.append((action, kwargs))
+        if action == "runner_lease_acquire":
+            return {"success": True, "acquired": True, "fencing_token": 19}
+        if action == "runner_lease_check":
+            return {"success": True, "valid": True}
+        if action == "runner_lease_release":
+            return {"success": True, "released": True}
+        raise AssertionError(f"Unexpected storage action: {action}")
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    manager = GlobalRunnerLeaseManager(
+        storage=client,
+        lease_seconds=30,
+        heartbeat_interval=10,
+        owner="runtime-integration-test",
+    )
+
+    manager.start()
+    assert client._monitoring_fence_payload() == {
+        "owner": "runtime-integration-test",
+        "fencing_token": 19,
+    }
+    assert manager.check() is True
+    manager.release()
+
+    assert [action for action, _ in calls] == [
+        "runner_lease_acquire",
+        "runner_lease_check",
+        "runner_lease_release",
+    ]
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        client._monitoring_fence_payload()
