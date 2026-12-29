@@ -1,0 +1,11 @@
+{
+  "id": "github_issues_collector",
+  "name": "GitHub Issues Public Search Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:GitHubIssuesCollectorWorker",
+  "enabled": true,
+  "dependencies": [
+    "requests"
+  ]
+}
