@@ -11,6 +11,7 @@ on:
       - "platform_core/monitoring/**"
       - "platform_core/storage/apps_script_storage.py"
       - "platform_core/execution/**"
+      - "platform_core/runtime.py"
       - "requirements.txt"
       - "tests/test_public_source_worker_integration.py"
       - "tests/test_public_source_worker_execute.py"
