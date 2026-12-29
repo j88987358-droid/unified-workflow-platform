@@ -8,3 +8,4 @@ google-auth
 feedparser
 praw
 pytest
+websocket-client
