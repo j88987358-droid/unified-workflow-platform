@@ -1,0 +1,71 @@
+import pytest
+
+from platform_core.storage.apps_script_storage import AppsScriptStorage
+
+
+def storage():
+    return AppsScriptStorage(
+        "https://script.google.com/macros/s/test-deployment/exec",
+        "test-token",
+    )
+
+
+def test_monitoring_writes_require_fencing_context():
+    client = storage()
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        client.monitor_upsert({"source": "github", "source_id": "1"})
+
+
+def test_monitoring_writes_forward_current_fencing_context(monkeypatch):
+    client = storage()
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "_request",
+        lambda action, **kwargs: calls.append((action, kwargs)) or {"success": True},
+    )
+    client.set_monitoring_fencing_context("runner-a", 7)
+    client.monitor_upsert({"source": "github", "source_id": "1"})
+    client.monitor_analysis_upsert({"source": "github", "source_id": "1"})
+
+    assert calls[0][0] == "monitor_upsert"
+    assert calls[0][1]["owner"] == "runner-a"
+    assert calls[0][1]["fencing_token"] == 7
+    assert calls[1][0] == "monitor_analysis_upsert"
+    assert calls[1][1]["fencing_token"] == 7
+
+
+def test_fenced_atomic_update_uses_server_fenced_cas(monkeypatch):
+    client = storage()
+    calls = []
+
+    def fake_request(action, **kwargs):
+        calls.append((action, kwargs))
+        if action == "get_versioned":
+            return {"success": True, "found": True, "value": {"cursor": 2}, "revision": 4}
+        return {"success": True, "updated": True}
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    result = client.fenced_atomic_update(
+        "source-state", lambda current: {**current, "cursor": 3},
+        owner="runner-a", fencing_token=7,
+    )
+
+    assert result == {"cursor": 3}
+    assert calls[1][0] == "fenced_compare_and_set"
+    assert calls[1][1]["owner"] == "runner-a"
+    assert calls[1][1]["fencing_token"] == 7
+    assert calls[1][1]["expected_revision"] == 4
+
+
+def test_atomic_update_retries_compare_and_set_conflict(monkeypatch):
+    client = storage()
+    responses = iter([
+        {"success": True, "found": True, "value": 1, "revision": 1},
+        {"success": True, "conflict": True, "updated": False},
+        {"success": True, "found": True, "value": 2, "revision": 2},
+        {"success": True, "updated": True},
+    ])
+    monkeypatch.setattr(client, "_request", lambda action, **kwargs: next(responses))
+
+    assert client.atomic_update("counter", lambda value: (value or 0) + 1) == 3
