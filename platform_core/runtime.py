@@ -1,5 +1,8 @@
 import os
 import uuid
+import json
+import importlib.util
+import sys
 
 from platform_core.architecture_initializer import ArchitectureInitializer
 from platform_core.storage.memory_storage import InMemoryStorage
@@ -16,6 +19,8 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 from platform_core.execution.execution_engine import ExecutionEngine
 from platform_core.execution.lease_manager import ExecutionLeaseManager
 from platform_core.execution.global_runner_lease_manager import GlobalRunnerLeaseManager
+from platform_core.monitoring.public_source_scheduler import PublicSourceScheduler
+from platform_core.monitoring.public_source_task_dispatcher import PublicSourceTaskDispatcher
 
 
 class WorkerHealthProbe:
@@ -86,6 +91,88 @@ class ArchitectureRuntime:
             owner=owner,
         )
 
+    def _load_public_source_workers(self, config):
+        if not isinstance(config, dict) or config.get("enabled") is not True:
+            return []
+
+        loaded = []
+        for source in config.get("sources", []):
+            if source.get("enabled") is not True:
+                continue
+            worker_id = source.get("worker_id")
+            manifest = self.worker_registry.get(worker_id)
+            if not isinstance(manifest, dict):
+                raise RuntimeError(f"Worker manifest not found: {worker_id}")
+            entry_point = str(manifest.get("entry_point") or "")
+            if ":" not in entry_point:
+                raise RuntimeError(f"Invalid worker entry_point for {worker_id}")
+            module_name, class_name = entry_point.split(":", 1)
+            manifest_path = manifest.get("_manifest_path")
+            if not manifest_path:
+                raise RuntimeError(f"Worker manifest path missing: {worker_id}")
+            module_path = os.path.join(
+                os.path.dirname(manifest_path),
+                module_name.replace(".", os.sep) + ".py",
+            )
+            if not os.path.isfile(module_path):
+                raise RuntimeError(f"Worker module not found: {module_path}")
+            unique_name = f"uwp_public_source_{worker_id}"
+            spec = importlib.util.spec_from_file_location(unique_name, module_path)
+            if spec is None or spec.loader is None:
+                raise RuntimeError(f"Cannot load worker module: {worker_id}")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[unique_name] = module
+            spec.loader.exec_module(module)
+            worker_class = getattr(module, class_name, None)
+            if worker_class is None:
+                raise RuntimeError(f"Worker class not found: {entry_point}")
+            worker = worker_class()
+            self.worker_manager.register(worker_id, worker)
+            self.worker_manager.start(worker_id, context={"storage": self.storage})
+            if not self.worker_manager.health_check(worker_id):
+                raise RuntimeError(f"Worker failed health check: {worker_id}")
+            self.health_monitor.register(
+                f"worker:{worker_id}",
+                WorkerHealthProbe(self.worker_manager, worker_id),
+            )
+            loaded.append(worker_id)
+        return loaded
+
+    def _finalize_public_source_tasks(self):
+        if not getattr(self, "public_source_scheduler", None):
+            return []
+        finalized = []
+        for source_id, source in self.public_source_scheduler.sources.items():
+            state = self.public_source_scheduler.get_state(source_id)
+            task_id = state.get("pending_task_id")
+            if not task_id:
+                continue
+            task = self.task_manager.get_task(task_id)
+            if task is None or task.get("status") not in {"SUCCESS", "FAILED", "DEAD_LETTER"}:
+                continue
+
+            result = {}
+            history = task.get("history") or []
+            if task.get("status") == "SUCCESS" and history:
+                details = history[-1].get("details") or {}
+                candidate = details.get("result")
+                if isinstance(candidate, dict):
+                    result = candidate
+            if task.get("status") != "SUCCESS":
+                result = {
+                    "poll_status": "FAILED",
+                    "backoff_seconds": source.get("target_interval_seconds", 60),
+                    "request_count": 0,
+                }
+            self.public_source_scheduler.record_poll_result(source_id, result)
+            self.public_source_scheduler.clear_dispatch(source_id, task_id)
+            finalized.append({
+                "source_id": source_id,
+                "task_id": task_id,
+                "status": task.get("status"),
+            })
+        return finalized
+
     def initialize(self):
         if self.initialized:
             return self.components
@@ -121,6 +208,25 @@ class ArchitectureRuntime:
 
         self.health_monitor = HealthMonitor()
         self.reporter = SystemReporter()
+
+        config_path = os.path.join("config", "public_sources.json")
+        self.public_source_config = None
+        self.public_source_workers = []
+        self.public_source_scheduler = None
+        self.public_source_dispatcher = None
+        if os.path.isfile(config_path):
+            with open(config_path, "r", encoding="utf-8") as config_file:
+                self.public_source_config = json.load(config_file)
+            self.public_source_workers = self._load_public_source_workers(
+                self.public_source_config
+            )
+            if self.public_source_config.get("enabled") is True:
+                self.public_source_scheduler = PublicSourceScheduler(
+                    self.storage, self.public_source_config
+                )
+                self.public_source_dispatcher = PublicSourceTaskDispatcher(
+                    self.public_source_scheduler, self.task_manager
+                )
 
         self.lifecycle_manager = TaskLifecycleManager(
             self.task_manager
@@ -225,15 +331,36 @@ class ArchitectureRuntime:
             recovery_results = (
                 self.recovery_controller.recover_stale_tasks()
             )
+            reconciliation_results = []
+            dispatch_results = []
+            if self.public_source_dispatcher is not None:
+                reconciliation_results = (
+                    self.public_source_dispatcher.reconcile_pending()
+                )
+                dispatch_results = self.public_source_dispatcher.dispatch_due(
+                    max_sources=min(max_tasks, 7)
+                )
 
             execution_results = self.execution_engine.run_once(
                 max_tasks=max_tasks
             )
+            completed_source_results = self._finalize_public_source_tasks()
+            if self.public_source_dispatcher is not None:
+                reconciliation_results.extend(
+                    self.public_source_dispatcher.reconcile_pending()
+                )
 
-        return {
+        result = {
             "recovery_results": recovery_results,
             "execution_results": execution_results,
         }
+        if self.public_source_dispatcher is not None:
+            result.update({
+                "source_reconciliation_results": reconciliation_results,
+                "source_dispatch_results": dispatch_results,
+                "completed_source_results": completed_source_results,
+            })
+        return result
 
     def save_state(self):
         self._require_initialized()
