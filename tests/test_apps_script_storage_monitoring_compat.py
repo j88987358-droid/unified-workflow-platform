@@ -69,3 +69,18 @@ def test_atomic_update_retries_compare_and_set_conflict(monkeypatch):
     monkeypatch.setattr(client, "_request", lambda action, **kwargs: next(responses))
 
     assert client.atomic_update("counter", lambda value: (value or 0) + 1) == 3
+
+
+def test_monitoring_fencing_context_can_be_cleared_after_runner_release():
+    client = storage()
+    client.set_monitoring_fencing_context("runner-a", 12)
+    assert client._monitoring_fence_payload() == {
+        "owner": "runner-a", "fencing_token": 12
+    }
+
+    client.clear_monitoring_fencing_context()
+
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        client.monitor_upsert({"source": "github", "source_id": "1"})
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        client.fenced_atomic_update_current("scheduler:github", lambda value: value)
