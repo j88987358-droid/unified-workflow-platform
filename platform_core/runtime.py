@@ -63,15 +63,18 @@ class ArchitectureRuntime:
             owner=owner,
         )
 
-    def _create_global_runner_lease_manager(self):
+    def _supports_global_runner_lease(self):
         required = (
             "runner_lease_acquire",
             "runner_lease_heartbeat",
             "runner_lease_check",
             "runner_lease_release",
         )
-        if not all(callable(getattr(self.storage, name, None)) for name in required):
-            return None
+        return all(callable(getattr(self.storage, name, None)) for name in required)
+
+    def _create_global_runner_lease_manager(self):
+        if not self._supports_global_runner_lease():
+            raise RuntimeError("Storage does not support global runner leases")
 
         run_id = os.environ.get("GITHUB_RUN_ID", "local")
         run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
@@ -139,7 +142,11 @@ class ArchitectureRuntime:
             retry_controller=self.retry_controller,
             worker_manager=self.worker_manager,
             lease_manager_factory=self._create_lease_manager,
-            global_runner_lease_factory=self._create_global_runner_lease_manager,
+            global_runner_lease_factory=(
+                self._create_global_runner_lease_manager
+                if self._supports_global_runner_lease()
+                else None
+            ),
         )
 
         self.orchestrator = ExecutionOrchestrator(
