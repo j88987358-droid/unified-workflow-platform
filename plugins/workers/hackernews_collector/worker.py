@@ -42,18 +42,9 @@ class HackerNewsCollectorWorker(BaseWorker):
             raise RuntimeError("Shared storage is required for Hacker News collection")
         self.repository = MonitoringRepository(storage)
         self.session = requests.Session()
-        retry = Retry(
-            total=4,
-            connect=4,
-            read=4,
-            status=4,
-            backoff_factor=1,
-            status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset({"GET"}),
-            respect_retry_after_header=True,
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry)
+        # The source scheduler owns retry/backoff. Keep one HTTP attempt
+        # per poll so provider throttling cannot multiply request volume.
+        adapter = HTTPAdapter(max_retries=Retry(total=0, connect=0, read=0, redirect=0, status=0))
         self.session.mount("https://", adapter)
         self.session.mount("http://", adapter)
         self.session.headers.update({"User-Agent": "UnifiedWorkflowPlatform/1.0"})
