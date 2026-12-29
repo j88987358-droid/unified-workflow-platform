@@ -119,3 +119,118 @@ class AppsScriptStorage:
             owner=owner,
             lease_seconds=lease_seconds
             )
+
+
+    # Compare-and-set operations used by public-source scheduler state.
+    def atomic_update(self, key, updater, max_retries=10):
+        if not callable(updater):
+            raise TypeError("updater must be callable")
+        if not isinstance(max_retries, int) or max_retries < 1:
+            raise ValueError("max_retries must be a positive integer")
+
+        for _ in range(max_retries):
+            current = self._request("get_versioned", key=key)
+            value = current.get("value") if current.get("found") else None
+            revision = current.get("revision", 0)
+            updated_value = updater(value)
+            result = self._request(
+                "compare_and_set",
+                key=key,
+                expected_revision=revision,
+                new_value=updated_value,
+            )
+            if result.get("updated"):
+                return updated_value
+            if not result.get("conflict"):
+                raise RuntimeError("Storage compare-and-set failed")
+        raise RuntimeError(
+            f"Storage update conflict: exceeded {max_retries} retries for {key!r}"
+        )
+
+    def fenced_atomic_update(
+        self, key, updater, owner, fencing_token, max_retries=10
+    ):
+        if not callable(updater):
+            raise TypeError("updater must be callable")
+        if not owner or type(fencing_token) is not int or fencing_token < 1:
+            raise ValueError("valid owner and fencing_token are required")
+        if not isinstance(max_retries, int) or max_retries < 1:
+            raise ValueError("max_retries must be a positive integer")
+
+        for _ in range(max_retries):
+            current = self._request("get_versioned", key=key)
+            value = current.get("value") if current.get("found") else None
+            revision = current.get("revision", 0)
+            updated_value = updater(value)
+            result = self._request(
+                "fenced_compare_and_set",
+                key=key,
+                owner=owner,
+                fencing_token=fencing_token,
+                expected_revision=revision,
+                new_value=updated_value,
+            )
+            if result.get("updated"):
+                return updated_value
+            if not result.get("conflict"):
+                raise RuntimeError("Fenced storage update was rejected")
+        raise RuntimeError(
+            f"Fenced storage update conflict: exceeded {max_retries} retries for {key!r}"
+        )
+
+    # Global runner lease API. These actions are serialized by Apps Script.
+    def runner_lease_acquire(self, owner, lease_seconds=180):
+        return self._request(
+            "runner_lease_acquire", owner=owner, lease_seconds=lease_seconds
+        )
+
+    def runner_lease_heartbeat(self, owner, fencing_token, lease_seconds=180):
+        return self._request(
+            "runner_lease_heartbeat",
+            owner=owner,
+            fencing_token=fencing_token,
+            lease_seconds=lease_seconds,
+        )
+
+    def runner_lease_check(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_check", owner=owner, fencing_token=fencing_token
+        )
+
+    def runner_lease_release(self, owner, fencing_token):
+        return self._request(
+            "runner_lease_release", owner=owner, fencing_token=fencing_token
+        )
+
+    # Monitoring writes must carry the currently held global runner fence.
+    def set_monitoring_fencing_context(self, owner, fencing_token):
+        if not owner or type(fencing_token) is not int or fencing_token < 1:
+            raise ValueError("valid owner and fencing_token are required")
+        self._monitoring_fencing_context = (str(owner), fencing_token)
+
+    def _monitoring_fence_payload(self):
+        context = getattr(self, "_monitoring_fencing_context", None)
+        if context is None:
+            raise RuntimeError(
+                "Monitoring writes require an active runner fencing context"
+            )
+        owner, fencing_token = context
+        return {"owner": owner, "fencing_token": fencing_token}
+
+    def monitor_upsert(self, record):
+        if not isinstance(record, dict):
+            raise TypeError("record must be a dictionary")
+        return self._request(
+            "monitor_upsert",
+            record=record,
+            **self._monitoring_fence_payload(),
+        )
+
+    def monitor_analysis_upsert(self, record):
+        if not isinstance(record, dict):
+            raise TypeError("record must be a dictionary")
+        return self._request(
+            "monitor_analysis_upsert",
+            record=record,
+            **self._monitoring_fence_payload(),
+        )
