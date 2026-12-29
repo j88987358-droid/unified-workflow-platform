@@ -107,3 +107,26 @@ def test_runtime_finalizes_successful_source_task_and_persists_cursor():
     assert runtime.public_source_scheduler.cleared == [
         ("github_issues", "task-1")
     ]
+
+
+def test_runtime_initializes_all_seven_configured_workers_without_polling():
+    from platform_core.storage.memory_storage import InMemoryStorage
+
+    runtime = ArchitectureRuntime(storage=InMemoryStorage())
+    runtime.initialize()
+    try:
+        expected = {
+            "github_issues_collector",
+            "stackexchange_collector",
+            "hackernews_collector",
+            "discourse_collector",
+            "devto_collector",
+            "lemmy_collector",
+            "mastodon_collector",
+        }
+        assert set(runtime.public_source_workers) == expected
+        assert expected.issubset(set(runtime.worker_manager.workers))
+        assert runtime.public_source_scheduler is not None
+        assert runtime.public_source_dispatcher is not None
+    finally:
+        runtime.shutdown()
