@@ -4,159 +4,125 @@ from uuid import uuid4
 
 
 class PersistentTaskManager:
-
     STORAGE_KEY = "task_queue:tasks"
-
     ALLOWED_STATUSES = {
-        "PENDING",
-        "RUNNING",
-        "SUCCESS",
-        "FAILED",
-        "RETRY",
-        "DEAD_LETTER",
+        "PENDING", "RUNNING", "SUCCESS", "FAILED", "RETRY", "DEAD_LETTER",
     }
 
     def __init__(self, storage):
         if storage is None:
             raise ValueError("Storage is required")
-
         self.storage = storage
 
-        if self.storage.get(self.STORAGE_KEY) is None:
-            self.storage.set(self.STORAGE_KEY, {
-                "tasks": {},
-                "idempotency": {},
-            })
+    @staticmethod
+    def _empty_state():
+        return {"tasks": {}, "idempotency": {}}
 
     def _load(self):
         data = self.storage.get(self.STORAGE_KEY)
-
         if not isinstance(data, dict):
-            return {
-                "tasks": {},
-                "idempotency": {},
-            }
+            return self._empty_state()
+        data = deepcopy(data)
+        data.setdefault("tasks", {})
+        data.setdefault("idempotency", {})
+        return data
 
-        return deepcopy(data)
+    def _mutate(self, updater):
+        fenced_update = getattr(self.storage, "fenced_atomic_update_current", None)
+        if callable(fenced_update):
+            return fenced_update(self.STORAGE_KEY, updater)
+        atomic_update = getattr(self.storage, "atomic_update", None)
+        if callable(atomic_update):
+            return atomic_update(self.STORAGE_KEY, updater)
+        # Simple in-memory stores are used only by isolated unit tests.
+        updated = updater(self.storage.get(self.STORAGE_KEY))
+        self.storage.set(self.STORAGE_KEY, updated)
+        return updated
 
-    def _save(self, data):
-        return self.storage.set(
-            self.STORAGE_KEY,
-            data,
-        )
-
-    def create_task(
-        self,
-        task_type,
-        payload=None,
-        priority=5,
-        idempotency_key=None,
-    ):
+    def create_task(self, task_type, payload=None, priority=5, idempotency_key=None):
         if not isinstance(task_type, str) or not task_type:
             raise ValueError("task_type is required")
-
         if not isinstance(priority, int):
             raise ValueError("priority must be an integer")
+        created = {}
 
-        data = self._load()
-
-        if idempotency_key is not None:
-            existing_id = data["idempotency"].get(
-                idempotency_key
-            )
-
-            if existing_id:
-                existing = data["tasks"].get(existing_id)
-
+        def update(current):
+            data = deepcopy(current) if isinstance(current, dict) else self._empty_state()
+            data.setdefault("tasks", {})
+            data.setdefault("idempotency", {})
+            if idempotency_key is not None:
+                existing_id = data["idempotency"].get(idempotency_key)
+                existing = data["tasks"].get(existing_id) if existing_id else None
                 if existing:
-                    return deepcopy(existing)
+                    created["task"] = deepcopy(existing)
+                    return data
+            now = datetime.now(timezone.utc).isoformat()
+            task_id = str(uuid4())
+            task = {
+                "task_id": task_id, "task_type": task_type,
+                "payload": deepcopy(payload or {}), "priority": priority,
+                "status": "PENDING", "retry_count": 0,
+                "created_at": now, "updated_at": now,
+                "idempotency_key": idempotency_key,
+            }
+            data["tasks"][task_id] = task
+            if idempotency_key is not None:
+                data["idempotency"][idempotency_key] = task_id
+            created["task"] = deepcopy(task)
+            return data
 
-        now = datetime.now(timezone.utc).isoformat()
-        task_id = str(uuid4())
-
-        task = {
-            "task_id": task_id,
-            "task_type": task_type,
-            "payload": deepcopy(payload or {}),
-            "priority": priority,
-            "status": "PENDING",
-            "retry_count": 0,
-            "created_at": now,
-            "updated_at": now,
-            "idempotency_key": idempotency_key,
-        }
-
-        data["tasks"][task_id] = task
-
-        if idempotency_key is not None:
-            data["idempotency"][idempotency_key] = task_id
-
-        self._save(data)
-
-        return deepcopy(task)
+        self._mutate(update)
+        return deepcopy(created["task"])
 
     def get_task(self, task_id):
-        data = self._load()
-        task = data["tasks"].get(task_id)
-
+        task = self._load()["tasks"].get(task_id)
         return deepcopy(task) if task else None
 
     def update_status(self, task_id, status):
         if status not in self.ALLOWED_STATUSES:
             raise ValueError("Invalid task status")
+        updated = {}
 
-        data = self._load()
+        def update(current):
+            data = deepcopy(current) if isinstance(current, dict) else self._empty_state()
+            data.setdefault("tasks", {})
+            task = data["tasks"].get(task_id)
+            if task is None:
+                raise KeyError(task_id)
+            task["status"] = status
+            task["updated_at"] = datetime.now(timezone.utc).isoformat()
+            updated["task"] = deepcopy(task)
+            return data
 
-        if task_id not in data["tasks"]:
-            raise KeyError(task_id)
-
-        task = data["tasks"][task_id]
-        task["status"] = status
-        task["updated_at"] = datetime.now(
-            timezone.utc
-        ).isoformat()
-
-        self._save(data)
-
-        return deepcopy(task)
+        self._mutate(update)
+        return deepcopy(updated["task"])
 
     def list_tasks(self, status=None):
-        data = self._load()
-        tasks = list(data["tasks"].values())
-
+        tasks = list(self._load()["tasks"].values())
         if status is not None:
-            tasks = [
-                task for task in tasks
-                if task["status"] == status
-            ]
-
-        tasks.sort(
-            key=lambda task: (
-                task["priority"],
-                task["created_at"],
-            )
-        )
-
+            tasks = [task for task in tasks if task["status"] == status]
+        tasks.sort(key=lambda task: (task["priority"], task["created_at"]))
         return deepcopy(tasks)
 
     def get_next_pending_task(self):
         pending = self.list_tasks(status="PENDING")
-
         return pending[0] if pending else None
 
     def delete_task(self, task_id):
-        data = self._load()
+        deleted = {"value": False}
 
-        task = data["tasks"].pop(task_id, None)
+        def update(current):
+            data = deepcopy(current) if isinstance(current, dict) else self._empty_state()
+            data.setdefault("tasks", {})
+            data.setdefault("idempotency", {})
+            task = data["tasks"].pop(task_id, None)
+            if task is None:
+                return data
+            key = task.get("idempotency_key")
+            if key is not None:
+                data["idempotency"].pop(key, None)
+            deleted["value"] = True
+            return data
 
-        if task is None:
-            return False
-
-        key = task.get("idempotency_key")
-
-        if key is not None:
-            data["idempotency"].pop(key, None)
-
-        self._save(data)
-
-        return True
+        self._mutate(update)
+        return deleted["value"]
