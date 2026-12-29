@@ -42,6 +42,7 @@ class PublicSourceTaskDispatcher:
             worker_id = source["worker_id"]
             state = self.scheduler.get_state(source_id)
             task = self._active_task_for_source(source_id, worker_id)
+            reused = task is not None
             if task is None:
                 task = self.task_manager.create_task(
                     task_type=worker_id,
@@ -78,7 +79,6 @@ class PublicSourceTaskDispatcher:
                     priority=self.priority,
                 )
             task_id = task["task_id"]
-            reused = self._active_task_for_source(source_id, worker_id) is not None
             pending_id = self.scheduler.get_state(source_id).get("pending_task_id")
             if pending_id is None:
                 self.scheduler.mark_dispatched(source_id, task_id)
