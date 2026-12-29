@@ -16,13 +16,11 @@ def manager(storage):
     return PersistentTaskManager(storage)
 
 
-def test_initialization_creates_storage_schema(storage):
-    manager = PersistentTaskManager(storage)
-
+def test_initialization_is_read_only_until_a_fenced_write(manager, storage):
+    assert storage.get(manager.STORAGE_KEY) is None
+    task = manager.create_task("demo_worker")
     data = storage.get(manager.STORAGE_KEY)
-
-    assert isinstance(data, dict)
-    assert "tasks" in data
+    assert task["task_id"] in data["tasks"]
     assert "idempotency" in data
 
 
