@@ -1,3 +1,7 @@
+from contextlib import contextmanager
+import threading
+
+
 class ExecutionEngine:
 
     def __init__(
@@ -7,6 +11,7 @@ class ExecutionEngine:
         retry_controller,
         worker_manager,
         lease_manager_factory=None,
+        global_runner_lease_factory=None,
     ):
         if task_manager is None:
             raise ValueError("TaskManager required")
@@ -25,6 +30,8 @@ class ExecutionEngine:
         self.retry_controller = retry_controller
         self.worker_manager = worker_manager
         self.lease_manager_factory = lease_manager_factory
+        self.global_runner_lease_factory = global_runner_lease_factory
+        self._global_lease_local = threading.local()
 
     def _get_worker_id(self, task):
         payload = task.get("payload") or {}
@@ -145,7 +152,27 @@ class ExecutionEngine:
                 lease_lost,
             )
 
+    @contextmanager
+    def _global_runner_scope(self):
+        if self.global_runner_lease_factory is None or getattr(self._global_lease_local, "active", False):
+            yield
+            return
+        manager = self.global_runner_lease_factory()
+        manager.start()
+        self._global_lease_local.active = True
+        try:
+            manager.check()
+            yield
+            manager.check()
+        finally:
+            self._global_lease_local.active = False
+            manager.release()
+
     def execute_task(self, task_id):
+        with self._global_runner_scope():
+            return self._execute_task_under_global_lease(task_id)
+
+    def _execute_task_under_global_lease(self, task_id):
         task = self.task_manager.get_task(task_id)
 
         if task is None:
@@ -191,9 +218,10 @@ class ExecutionEngine:
         return results
 
     def run_once(self, max_tasks=100):
-        return {
-            "pending_results": self.process_pending_tasks(
-                max_tasks=max_tasks
-            ),
-            "retry_results": self.process_due_retries(),
-                }
+        with self._global_runner_scope():
+            return {
+                "pending_results": self.process_pending_tasks(
+                    max_tasks=max_tasks
+                ),
+                "retry_results": self.process_due_retries(),
+            }
