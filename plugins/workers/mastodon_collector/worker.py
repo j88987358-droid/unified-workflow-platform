@@ -254,7 +254,7 @@ class MastodonCollectorWorker(BaseWorker):
         )
         limit = max(1, min(int(data.get("limit", 20)), 40))
         mode = str(data.get("mode", "poll")).lower()
-        if mode == "stream":
+        if mode in {"stream", "stream_with_poll_fallback"}:
             duration = max(5, min(int(data.get("stream_seconds", 20)), 25))
             try:
                 streamed = self._stream_once(base_url, limit, duration)
