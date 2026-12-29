@@ -106,16 +106,19 @@ class RetryController:
         now = self._now()
         next_retry = now + timedelta(seconds=delay)
 
-        data = self._load()
-        saved_task = data["tasks"][task_id]
-
-        saved_task["last_error"] = error
-        saved_task["backoff_seconds"] = delay
-        saved_task["next_retry_at"] = (
-            next_retry.isoformat()
-        )
-
-        self._save(data)
+        fields = {
+            "last_error": error,
+            "backoff_seconds": delay,
+            "next_retry_at": next_retry.isoformat(),
+        }
+        update_fields = getattr(self.task_manager, "update_task_fields", None)
+        if callable(update_fields):
+            update_fields(task_id, fields)
+        else:
+            # Compatibility path for legacy in-memory task managers only.
+            data = self._load()
+            data["tasks"][task_id].update(fields)
+            self._save(data)
 
         return self.task_manager.get_task(task_id)
 
