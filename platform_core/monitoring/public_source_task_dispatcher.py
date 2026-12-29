@@ -56,7 +56,7 @@ class PublicSourceTaskDispatcher:
                                 key: state[key]
                                 for key in (
                                     "cursor", "next_cursor", "since",
-                                    "fromdate", "created_at_i",
+                                    "fromdate", "created_at_i", "max_created_at_i",
                                     "max_updated_at_epoch",
                                     "max_creation_date", "last_status_id",
                                     "etag", "last_modified", "last_event_id",
@@ -74,6 +74,9 @@ class PublicSourceTaskDispatcher:
                                 )
                                 if key in state
                             },
+                            **({"since": state.get("max_updated_at_epoch")} if state.get("max_updated_at_epoch") is not None and state.get("since") is None else {}),
+                            **({"fromdate": state.get("max_creation_date")} if state.get("max_creation_date") is not None and state.get("fromdate") is None else {}),
+                            **({"after": state.get("max_created_at_i", state.get("created_at_i"))} if state.get("max_created_at_i", state.get("created_at_i")) is not None else {}),
                         },
                     },
                     priority=self.priority,
