@@ -1,0 +1,41 @@
+name: Public Source Worker Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - integration/storage-monitoring-fencing-compat
+    paths:
+      - "plugins/workers/**"
+      - "platform_core/plugin_system/**"
+      - "platform_core/monitoring/**"
+      - "platform_core/storage/apps_script_storage.py"
+      - "requirements.txt"
+      - "tests/test_public_source_worker_integration.py"
+      - ".github/workflows/public-source-worker-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: integration/storage-monitoring-fencing-compat
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Compile public source workers
+        run: |
+          python -m compileall -q plugins/workers platform_core/plugin_system platform_core/monitoring
+      - name: Run public source worker integration tests
+        run: python -m pytest -q tests/test_public_source_worker_integration.py tests/test_apps_script_storage_monitoring_compat.py
