@@ -217,10 +217,15 @@ class ArchitectureRuntime:
         if os.path.isfile(config_path):
             with open(config_path, "r", encoding="utf-8") as config_file:
                 self.public_source_config = json.load(config_file)
-            self.public_source_workers = self._load_public_source_workers(
-                self.public_source_config
+            source_storage_ready = (
+                self._supports_global_runner_lease()
+                and callable(getattr(self.storage, "monitor_upsert", None))
+                and callable(getattr(self.storage, "monitor_analysis_upsert", None))
             )
-            if self.public_source_config.get("enabled") is True:
+            if self.public_source_config.get("enabled") is True and source_storage_ready:
+                self.public_source_workers = self._load_public_source_workers(
+                    self.public_source_config
+                )
                 self.public_source_scheduler = PublicSourceScheduler(
                     self.storage, self.public_source_config
                 )
