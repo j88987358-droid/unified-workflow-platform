@@ -64,10 +64,32 @@ class PublicSourceScheduler:
             if config.get("enabled") is not True:
                 continue
             state = self.get_state(source_id)
+            if state.get("pending_task_id"):
+                continue
             next_poll = self._parse_time(state.get("next_poll_at"))
             if next_poll is None or next_poll <= now:
                 due.append(deepcopy(config))
         return due
+
+    def mark_dispatched(self, source_id, task_id):
+        if source_id not in self.sources:
+            raise KeyError(source_id)
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ValueError("task_id is required")
+        state = self.get_state(source_id)
+        if state.get("pending_task_id"):
+            raise RuntimeError(f"source already has pending task: {source_id}")
+        state["pending_task_id"] = task_id
+        self.storage.set(self._key(source_id), state)
+        return deepcopy(state)
+
+    def clear_dispatch(self, source_id, task_id):
+        state = self.get_state(source_id)
+        if state.get("pending_task_id") != task_id:
+            raise RuntimeError("task does not own the source dispatch")
+        state.pop("pending_task_id", None)
+        self.storage.set(self._key(source_id), state)
+        return deepcopy(state)
 
     def record_poll_result(self, source_id, result, now=None):
         if source_id not in self.sources:
