@@ -66,3 +66,19 @@ def test_worker_failure_is_isolated_from_other_loaded_workers():
     assert loader.health_check("devto_collector") is True
     assert loader.manager.status["devto_collector"] == "READY"
     loader.shutdown_all()
+
+
+def test_monitoring_repository_routes_item_through_fenced_storage_adapter():
+    from platform_core.monitoring.monitoring_repository import MonitoringRepository
+
+    storage = FencedStorageStub()
+    repository = MonitoringRepository(storage)
+    result = repository.save_item({
+        "source": "github",
+        "source_id": "issue-123",
+        "title": "Integration fixture",
+    })
+
+    assert result["inserted"] is True
+    assert ("github", "issue-123") in storage.items
+    assert storage.items[("github", "issue-123")]["processing_status"] == "NEW"
