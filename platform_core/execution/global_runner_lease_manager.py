@@ -52,18 +52,18 @@ class GlobalRunnerLeaseManager:
             raise RuntimeError("Global runner lease returned an invalid fencing token")
 
         self.fencing_token = token
-        set_context = getattr(self.storage, "set_monitoring_fencing_context", None)
-        if callable(set_context):
-            set_context(self.owner, token)
-
-        self._error = None
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._heartbeat_loop,
-            name=f"global-runner-heartbeat-{self.owner}",
-            daemon=True,
-        )
         try:
+            set_context = getattr(self.storage, "set_monitoring_fencing_context", None)
+            if callable(set_context):
+                set_context(self.owner, token)
+
+            self._error = None
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._heartbeat_loop,
+                name=f"global-runner-heartbeat-{self.owner}",
+                daemon=True,
+            )
             self._thread.start()
             self._started = True
         except Exception:
@@ -127,14 +127,26 @@ class GlobalRunnerLeaseManager:
             ) from self._error
 
     def release(self):
+        stop_error = None
         if self._started:
-            self.stop()
+            try:
+                self.stop()
+            except Exception as exc:
+                # The server-side release must still run if heartbeat shutdown fails.
+                stop_error = exc
+
         try:
             if self.fencing_token is None:
-                return None
-            return self.storage.runner_lease_release(
-                owner=self.owner,
-                fencing_token=self.fencing_token,
-            )
+                result = None
+            else:
+                result = self.storage.runner_lease_release(
+                    owner=self.owner,
+                    fencing_token=self.fencing_token,
+                )
         finally:
+            self._started = False
             self._clear_context()
+
+        if stop_error is not None:
+            raise stop_error
+        return result
