@@ -78,6 +78,25 @@ class PersistentTaskManager:
         task = self._load()["tasks"].get(task_id)
         return deepcopy(task) if task else None
 
+    def update_task_fields(self, task_id, fields):
+        if not isinstance(fields, dict):
+            raise TypeError("fields must be a dictionary")
+        updated = {}
+
+        def update(current):
+            data = deepcopy(current) if isinstance(current, dict) else self._empty_state()
+            data.setdefault("tasks", {})
+            task = data["tasks"].get(task_id)
+            if task is None:
+                raise KeyError(task_id)
+            task.update(deepcopy(fields))
+            task["updated_at"] = datetime.now(timezone.utc).isoformat()
+            updated["task"] = deepcopy(task)
+            return data
+
+        self._mutate(update)
+        return deepcopy(updated["task"])
+
     def update_status(self, task_id, status):
         if status not in self.ALLOWED_STATUSES:
             raise ValueError("Invalid task status")
