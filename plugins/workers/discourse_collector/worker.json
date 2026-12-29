@@ -1,0 +1,9 @@
+{
+  "id": "discourse_collector",
+  "name": "Discourse Public Topics Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:DiscourseCollectorWorker",
+  "enabled": true,
+  "dependencies": ["requests"]
+}
