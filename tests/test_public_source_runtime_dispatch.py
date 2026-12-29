@@ -112,7 +112,14 @@ def test_runtime_finalizes_successful_source_task_and_persists_cursor():
 def test_runtime_initializes_all_seven_configured_workers_without_polling():
     from platform_core.storage.memory_storage import InMemoryStorage
 
-    runtime = ArchitectureRuntime(storage=InMemoryStorage())
+    class SourceMemoryStorage(InMemoryStorage):
+        def monitor_upsert(self, record):
+            return {"inserted": True}
+
+        def monitor_analysis_upsert(self, record):
+            return {"inserted": True}
+
+    runtime = ArchitectureRuntime(storage=SourceMemoryStorage())
     runtime.initialize()
     try:
         expected = {
