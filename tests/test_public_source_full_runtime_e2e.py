@@ -386,6 +386,11 @@ def test_stale_source_task_recovers_after_runtime_restart_and_completes():
     # pending marker, just as a new process would after the previous runner died.
     second_runtime = ArchitectureRuntime(storage=storage)
     second_runtime.initialize()
+    # Isolate the recovered source so this assertion does not include a new
+    # due source dispatched during the same runtime cycle.
+    second_runtime.public_source_scheduler.sources = {
+        "github_issues": second_runtime.public_source_scheduler.sources["github_issues"]
+    }
     base_time = datetime.now(timezone.utc)
     clock_calls = {"count": 0}
 
