@@ -166,8 +166,10 @@ class FakeResponse:
     headers = {}
     text = ""
 
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200, headers=None):
         self.payload = payload
+        self.status_code = status_code
+        self.headers = headers or {}
 
     def json(self):
         return deepcopy(self.payload)
@@ -179,6 +181,7 @@ class FakeResponse:
 
 class RoutingSession:
     instances = []
+    status_overrides = {}
 
     def __init__(self):
         self.headers = {}
@@ -209,6 +212,10 @@ class RoutingSession:
             payload = PAYLOADS["mastodon"]
         else:
             raise AssertionError(f"Unexpected outbound host: {host}")
+        override = self.status_overrides.get(host)
+        if override:
+            status_code, headers = override
+            return FakeResponse(payload, status_code=status_code, headers=headers)
         return FakeResponse(payload)
 
     def close(self):
@@ -322,3 +329,31 @@ def test_dispatch_reuses_existing_task_after_crash_before_pending_marker():
     assert recovered[0]["reused"] is True
     assert len(tasks.list_tasks()) == 1
     assert scheduler.get_state("demo")["pending_task_id"] == created["task_id"]
+
+
+
+def test_runtime_persists_provider_rate_limit_backoff():
+    class StackExchangeRateLimitSession(RoutingSession):
+        status_overrides = {
+            "api.stackexchange.com": (429, {"Retry-After": "180"})
+        }
+
+    storage = RuntimeStorage()
+    runtime = ArchitectureRuntime(storage=storage)
+    import time
+    import requests as requests_module
+    requests_module.Session = StackExchangeRateLimitSession
+    runtime.initialize()
+    try:
+        result = runtime.run_once(max_tasks=7)
+        assert len(result["source_dispatch_results"]) == 7
+        state = runtime.public_source_scheduler.get_state("stack_exchange")
+        assert state["last_status"] == "RATE_LIMITED"
+        assert state["backoff_seconds"] >= 180
+        assert state["last_request_count"] == 1
+        from datetime import datetime, timezone
+        next_poll = datetime.fromisoformat(state["next_poll_at"])
+        assert next_poll.timestamp() >= time.time() + 170
+        assert state.get("pending_task_id") is None
+    finally:
+        runtime.shutdown()
