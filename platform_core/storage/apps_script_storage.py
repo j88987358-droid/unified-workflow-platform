@@ -221,6 +221,10 @@ class AppsScriptStorage:
             raise ValueError("valid owner and fencing_token are required")
         self._monitoring_fencing_context = (str(owner), fencing_token)
 
+    def clear_monitoring_fencing_context(self):
+        """Remove the local runner fence after the global lease is released."""
+        self._monitoring_fencing_context = None
+
     def _monitoring_fence_payload(self):
         context = getattr(self, "_monitoring_fencing_context", None)
         if context is None:
