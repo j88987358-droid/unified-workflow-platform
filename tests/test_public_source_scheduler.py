@@ -71,3 +71,26 @@ def test_naive_timestamp_is_rejected():
     scheduler = PublicSourceScheduler(MemoryKV(), sample_config())
     with pytest.raises(ValueError, match="timezone-aware"):
         scheduler.due_sources(datetime(2026, 12, 29, 12, 0))
+
+
+
+def test_pending_dispatch_prevents_duplicate_due_source_and_can_be_released():
+    storage = MemoryKV()
+    scheduler = PublicSourceScheduler(storage, sample_config())
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+
+    scheduler.mark_dispatched("fast", "task-001")
+    assert "fast" not in [item["id"] for item in scheduler.due_sources(now)]
+
+    with pytest.raises(RuntimeError, match="already has pending task"):
+        scheduler.mark_dispatched("fast", "task-002")
+
+    scheduler.clear_dispatch("fast", "task-001")
+    assert "fast" in [item["id"] for item in scheduler.due_sources(now)]
+
+
+def test_only_matching_task_can_clear_pending_dispatch():
+    scheduler = PublicSourceScheduler(MemoryKV(), sample_config())
+    scheduler.mark_dispatched("fast", "task-001")
+    with pytest.raises(RuntimeError, match="does not own"):
+        scheduler.clear_dispatch("fast", "task-999")
