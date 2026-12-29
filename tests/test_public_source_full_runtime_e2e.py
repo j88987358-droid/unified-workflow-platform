@@ -357,3 +357,63 @@ def test_runtime_persists_provider_rate_limit_backoff():
         assert state.get("pending_task_id") is None
     finally:
         runtime.shutdown()
+
+
+def test_stale_source_task_recovers_after_runtime_restart_and_completes():
+    from datetime import datetime, timedelta, timezone
+
+    storage = RuntimeStorage()
+    first_runtime = ArchitectureRuntime(storage=storage)
+    first_runtime.initialize()
+    try:
+        with first_runtime.execution_engine._global_runner_scope():
+            dispatched = first_runtime.public_source_dispatcher.dispatch_due(
+                max_sources=1
+            )
+            assert len(dispatched) == 1
+            task_id = dispatched[0]["task_id"]
+            first_runtime.lifecycle_manager.mark_running(task_id)
+            stale_started = (
+                datetime.now(timezone.utc) - timedelta(hours=1)
+            ).isoformat()
+            first_runtime.task_manager.update_task_fields(
+                task_id, {"started_at": stale_started}
+            )
+    finally:
+        first_runtime.shutdown()
+
+    # A fresh Runtime instance sees the persisted RUNNING task and its source
+    # pending marker, just as a new process would after the previous runner died.
+    second_runtime = ArchitectureRuntime(storage=storage)
+    second_runtime.initialize()
+    base_time = datetime.now(timezone.utc)
+    clock_calls = {"count": 0}
+
+    def advancing_retry_clock():
+        clock_calls["count"] += 1
+        if clock_calls["count"] == 1:
+            return base_time
+        return base_time + timedelta(seconds=120)
+
+    second_runtime.retry_controller.clock = advancing_retry_clock
+    try:
+        result = second_runtime.run_once(max_tasks=1)
+        assert len(result["recovery_results"]) == 1
+        assert result["recovery_results"][0]["status"] == "RETRY"
+        assert len(result["execution_results"]["retry_results"]) == 1
+        assert result["execution_results"]["retry_results"][0]["status"] == "SUCCESS"
+        assert result["completed_source_results"][0]["status"] == "SUCCESS"
+
+        recovered_task = second_runtime.task_manager.get_task(task_id)
+        assert recovered_task["status"] == "SUCCESS"
+        assert recovered_task["retry_count"] == 1
+        history = second_runtime.recovery_controller.get_recovery_history(task_id)
+        assert [event["event_type"] for event in history] == [
+            "RECOVERY_STARTED", "RECOVERY_COMPLETED"
+        ]
+        source_state = second_runtime.public_source_scheduler.get_state("github_issues")
+        assert source_state.get("pending_task_id") is None
+        assert source_state.get("last_status") == "SUCCESS"
+        assert len(storage.records) == 1
+    finally:
+        second_runtime.shutdown()
