@@ -7,7 +7,7 @@ but before the scheduler's pending-task marker is written.
 
 
 class PublicSourceTaskDispatcher:
-    ACTIVE_STATUSES = {"PENDING", "RUNNING"}
+    ACTIVE_STATUSES = {"PENDING", "RUNNING", "RETRY"}
 
     def __init__(self, scheduler, task_manager, priority=5):
         if scheduler is None or task_manager is None:
@@ -48,9 +48,21 @@ class PublicSourceTaskDispatcher:
                     payload={
                         "worker_id": worker_id,
                         "data": {
+                            **source,
                             "public_source_id": source_id,
                             "source_config": source,
                             "checkpoint": {
+                                key: state[key]
+                                for key in (
+                                    "cursor", "next_cursor", "since",
+                                    "fromdate", "created_at_i",
+                                    "max_updated_at_epoch",
+                                    "max_creation_date", "last_status_id",
+                                    "etag", "last_modified", "last_event_id",
+                                )
+                                if key in state
+                            },
+                            **{
                                 key: state[key]
                                 for key in (
                                     "cursor", "next_cursor", "since",
@@ -66,6 +78,7 @@ class PublicSourceTaskDispatcher:
                     priority=self.priority,
                 )
             task_id = task["task_id"]
+            reused = self._active_task_for_source(source_id, worker_id) is not None
             pending_id = self.scheduler.get_state(source_id).get("pending_task_id")
             if pending_id is None:
                 self.scheduler.mark_dispatched(source_id, task_id)
@@ -77,8 +90,7 @@ class PublicSourceTaskDispatcher:
                 "source_id": source_id,
                 "task_id": task_id,
                 "status": task["status"],
-                "reused": task.get("created_at") is not None and
-                    task_id != self.scheduler.get_state(source_id).get("pending_task_id"),
+                "reused": reused,
             })
         return dispatched
 
