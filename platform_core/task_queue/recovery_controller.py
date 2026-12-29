@@ -39,13 +39,6 @@ class RecoveryController:
             lambda: datetime.now(timezone.utc)
         )
 
-        if self.storage.get(
-            self.RECOVERY_STORAGE_KEY
-        ) is None:
-            self.storage.set(
-                self.RECOVERY_STORAGE_KEY,
-                [],
-            )
 
     def _now(self):
         value = self.clock()
@@ -104,13 +97,6 @@ class RecoveryController:
         event_type,
         details=None,
     ):
-        events = self.storage.get(
-            self.RECOVERY_STORAGE_KEY
-        )
-
-        if not isinstance(events, list):
-            events = []
-
         event = {
             "task_id": task_id,
             "event_type": event_type,
@@ -118,12 +104,25 @@ class RecoveryController:
             "details": deepcopy(details or {}),
         }
 
-        events.append(event)
+        def append_event(current):
+            events = list(current) if isinstance(current, list) else []
+            events.append(event)
+            return events
 
-        self.storage.set(
-            self.RECOVERY_STORAGE_KEY,
-            events,
-        )
+        fenced_update = getattr(self.storage, "fenced_atomic_update_current", None)
+        if callable(fenced_update):
+            fenced_update(self.RECOVERY_STORAGE_KEY, append_event)
+        else:
+            atomic_update = getattr(self.storage, "atomic_update", None)
+            if callable(atomic_update):
+                atomic_update(self.RECOVERY_STORAGE_KEY, append_event)
+            else:
+                # In-memory storage is used by isolated unit tests.
+                append_event(self.storage.get(self.RECOVERY_STORAGE_KEY))
+                self.storage.set(
+                    self.RECOVERY_STORAGE_KEY,
+                    append_event(self.storage.get(self.RECOVERY_STORAGE_KEY)),
+                )
 
         return event
 
