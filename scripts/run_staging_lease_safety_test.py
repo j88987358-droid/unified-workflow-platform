@@ -56,10 +56,17 @@ try:
             "Fencing token did not increase after reacquisition")
     print("PASS: replacement lease acquired with higher fencing token")
 
-    stale = post("runner_lease_check", owner=owner, fencing_token=first.get("fencing_token"))
-    require(stale.get("success") is not True,
+    stale = post(
+        "fenced_compare_and_set",
+        key="__uwp_staging_lease_safety_probe__:" + secrets.token_hex(8),
+        owner=owner,
+        fencing_token=first.get("fencing_token"),
+        expected_revision=0,
+        new_value={"probe": "must-not-write"},
+    )
+    require(stale.get("success") is False,
             "Stale fencing token was unexpectedly accepted: " + json.dumps(stale))
-    print("PASS: stale fencing token rejected")
+    print("PASS: stale fencing token rejected without writing probe data")
 
     cleanup = post("runner_lease_release", owner=owner + "-replacement",
                    fencing_token=second_token)
