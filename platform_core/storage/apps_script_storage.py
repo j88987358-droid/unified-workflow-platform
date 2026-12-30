@@ -146,7 +146,7 @@ class AppsScriptStorage:
                         r"(Exception|ReferenceError|TypeError|SyntaxError|"
                         r"Authorization required|You do not have permission|"
                         r"Script function not found|Service invoked too many times|"
-                        r"Exceeded maximum execution time)[^<\\r\\n]{0,160}",
+                        r"Exceeded maximum execution time)[^<\r\n]{0,160}",
                         body,
                         flags=re.IGNORECASE,
                     )
