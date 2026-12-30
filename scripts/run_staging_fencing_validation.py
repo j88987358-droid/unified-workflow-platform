@@ -90,13 +90,23 @@ def validate_runner_lease_expiry(storage, namespace):
             successor_write_persisted=True,
         )
     finally:
-        cleanup_step("delete_lease_expiry_probe", lambda: storage.delete(probe_key))
-        release = cleanup_step(
-            "release_lease_expiry_successor",
-            lambda: storage.runner_lease_release(new_owner, new_token),
-        )
-        if release.get("released") is not True:
-            raise RuntimeError("Could not release staging lease-expiry successor lease")
+        cleanup_errors = []
+        try:
+            cleanup_step("delete_lease_expiry_probe", lambda: storage.delete(probe_key))
+        except Exception as exc:
+            cleanup_errors.append(("delete_lease_expiry_probe", type(exc).__name__))
+        try:
+            release = cleanup_step(
+                "release_lease_expiry_successor",
+                lambda: storage.runner_lease_release(new_owner, new_token),
+            )
+            if release.get("released") is not True:
+                raise RuntimeError("Could not release staging lease-expiry successor lease")
+        except Exception as exc:
+            cleanup_errors.append(("release_lease_expiry_successor", type(exc).__name__))
+        if cleanup_errors:
+            log("staging_cleanup_incomplete", failures=cleanup_errors)
+            raise RuntimeError("Staging lease-expiry probe cleanup was incomplete")
 
 
 def main():
