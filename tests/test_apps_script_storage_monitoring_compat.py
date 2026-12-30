@@ -125,3 +125,61 @@ def test_global_runner_lease_manager_sets_and_clears_apps_script_fence(monkeypat
     ]
     with pytest.raises(RuntimeError, match="active runner fencing context"):
         client._monitoring_fence_payload()
+
+
+
+def test_checkpoint_writes_use_current_fencing_context(monkeypatch):
+    from platform_core.persistence.checkpoint_manager import CheckpointManager
+
+    client = storage()
+    calls = []
+
+    def fake_request(action, **kwargs):
+        calls.append((action, kwargs))
+        if action == "get_versioned":
+            return {"success": True, "found": False, "revision": 0}
+        if action == "fenced_compare_and_set":
+            return {"success": True, "updated": True}
+        raise AssertionError(f"Unexpected storage action: {action}")
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    manager = CheckpointManager(client)
+
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        manager.save("job", {"progress": 1})
+
+    client.set_monitoring_fencing_context("runner-a", 21)
+    saved = manager.save("job", {"progress": 2})
+    assert saved["state"] == {"progress": 2}
+    assert [action for action, _ in calls] == [
+        "get_versioned", "fenced_compare_and_set"
+    ]
+    assert calls[-1][1]["owner"] == "runner-a"
+    assert calls[-1][1]["fencing_token"] == 21
+
+
+def test_checkpoint_delete_uses_fenced_tombstone(monkeypatch):
+    from platform_core.persistence.checkpoint_manager import CheckpointManager
+
+    client = storage()
+    calls = []
+
+    def fake_request(action, **kwargs):
+        calls.append((action, kwargs))
+        if action == "get_versioned":
+            return {"success": True, "found": True, "value": {"state": {"x": 1}}, "revision": 3}
+        if action == "fenced_compare_and_set":
+            return {"success": True, "updated": True}
+        raise AssertionError(f"Unexpected storage action: {action}")
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    manager = CheckpointManager(client)
+
+    with pytest.raises(RuntimeError, match="active runner fencing context"):
+        manager.delete("job")
+
+    client.set_monitoring_fencing_context("runner-a", 22)
+    assert manager.delete("job") is True
+    assert calls[-1][0] == "fenced_compare_and_set"
+    assert calls[-1][1]["new_value"] == {"__uwp_checkpoint_deleted__": True}
+    assert calls[-1][1]["fencing_token"] == 22
