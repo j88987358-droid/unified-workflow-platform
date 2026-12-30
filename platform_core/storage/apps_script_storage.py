@@ -78,15 +78,40 @@ class AppsScriptStorage:
 
         started = time.monotonic()
         try:
-            response = self.session.post(
-                self.url,
-                json=payload,
-                timeout=self.timeout,
-                allow_redirects=True
-            )
+            # Retry only an explicit, retryable Apps Script lock-busy response.
+            # Never replay ambiguous network failures: a POST may already have committed.
+            max_lock_attempts = 5
+            for lock_attempt in range(max_lock_attempts):
+                response = self.session.post(
+                    self.url,
+                    json=payload,
+                    timeout=self.timeout,
+                    allow_redirects=True
+                )
+                response.raise_for_status()
+                result = response.json()
 
-            response.raise_for_status()
-            result = response.json()
+                lock_busy = (
+                    isinstance(result, dict)
+                    and not result.get("success")
+                    and (
+                        result.get("error") == "LOCK_BUSY"
+                        or result.get("code") == "LOCK_BUSY"
+                    )
+                    and result.get("retryable") is True
+                )
+                if not lock_busy or lock_attempt == max_lock_attempts - 1:
+                    break
+
+                delay_seconds = min(0.5 * (2 ** lock_attempt), 4.0)
+                if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
+                    print(
+                        f"Apps Script action={action} lock_busy_retry="
+                        f"{lock_attempt + 1}/{max_lock_attempts - 1} "
+                        f"delay={delay_seconds:.1f}s"
+                    )
+                time.sleep(delay_seconds)
+
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
                 print(f"Apps Script action={action} elapsed={time.monotonic() - started:.2f}s")
 
