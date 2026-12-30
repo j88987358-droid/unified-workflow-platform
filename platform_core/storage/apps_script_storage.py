@@ -140,7 +140,7 @@ class AppsScriptStorage:
                     )
                     title = html.unescape(title_match.group(1)) if title_match else ""
                     title = re.sub(r"<[^>]+>", " ", title)
-                    title = re.sub(r"\\s+", " ", title).strip()[:80]
+                    title = re.sub(r"\s+", " ", title).strip()[:80]
 
                     error_match = re.search(
                         r"(Exception|ReferenceError|TypeError|SyntaxError|"
@@ -152,15 +152,15 @@ class AppsScriptStorage:
                     )
                     error_hint = html.unescape(error_match.group(0)) if error_match else ""
                     error_hint = re.sub(r"<[^>]+>", " ", error_hint)
-                    error_hint = re.sub(r"\\s+", " ", error_hint).strip()
+                    error_hint = re.sub(r"\s+", " ", error_hint).strip()
                     error_hint = error_hint.replace(self.token, "<redacted>")
                     error_hint = error_hint.replace(self.url, "<redacted>")
                     # Suppress email addresses and long opaque identifiers.
                     error_hint = re.sub(
-                        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+                        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
                         "<redacted-email>", error_hint,
                     )
-                    error_hint = re.sub(r"\\b[A-Za-z0-9_-]{32,}\\b", "<redacted-id>", error_hint)
+                    error_hint = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "<redacted-id>", error_hint)
                     if error_hint:
                         body_hint = error_hint[:180]
                     elif title:
