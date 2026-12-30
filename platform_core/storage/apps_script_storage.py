@@ -125,6 +125,47 @@ class AppsScriptStorage:
                 final_url = getattr(response_obj, "url", "") if response_obj else ""
                 parsed = urlsplit(final_url)
                 history = getattr(response_obj, "history", []) if response_obj else []
+                # Extract only a short, classified error hint from HTML responses.
+                # Never print the raw body, deployment URL, token, account details,
+                # or arbitrary page content into GitHub Actions logs.
+                body_hint = "none"
+                if response_obj is not None:
+                    import html
+                    import re
+
+                    body = getattr(response_obj, "text", "") or ""
+                    title_match = re.search(
+                        r"<title[^>]*>(.*?)</title>", body,
+                        flags=re.IGNORECASE | re.DOTALL,
+                    )
+                    title = html.unescape(title_match.group(1)) if title_match else ""
+                    title = re.sub(r"<[^>]+>", " ", title)
+                    title = re.sub(r"\\s+", " ", title).strip()[:80]
+
+                    error_match = re.search(
+                        r"(Exception|ReferenceError|TypeError|SyntaxError|"
+                        r"Authorization required|You do not have permission|"
+                        r"Script function not found|Service invoked too many times|"
+                        r"Exceeded maximum execution time)[^<\\r\\n]{0,160}",
+                        body,
+                        flags=re.IGNORECASE,
+                    )
+                    error_hint = html.unescape(error_match.group(0)) if error_match else ""
+                    error_hint = re.sub(r"<[^>]+>", " ", error_hint)
+                    error_hint = re.sub(r"\\s+", " ", error_hint).strip()
+                    error_hint = error_hint.replace(self.token, "<redacted>")
+                    error_hint = error_hint.replace(self.url, "<redacted>")
+                    # Suppress email addresses and long opaque identifiers.
+                    error_hint = re.sub(
+                        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+                        "<redacted-email>", error_hint,
+                    )
+                    error_hint = re.sub(r"\\b[A-Za-z0-9_-]{32,}\\b", "<redacted-id>", error_hint)
+                    if error_hint:
+                        body_hint = error_hint[:180]
+                    elif title:
+                        body_hint = f"title:{title}"
+
                 print(
                     "Apps Script invalid_json "
                     f"action={action} "
@@ -132,6 +173,7 @@ class AppsScriptStorage:
                     f"content_type={getattr(response_obj, 'headers', {}).get('Content-Type', 'unknown')} "
                     f"final_host={parsed.netloc or 'unknown'} "
                     f"redirect_count={len(history)} "
+                    f"body_hint={body_hint!r} "
                     f"elapsed={time.monotonic() - started:.2f}s"
                 )
             raise RuntimeError(
