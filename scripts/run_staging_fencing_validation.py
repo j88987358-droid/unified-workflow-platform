@@ -14,7 +14,24 @@ from platform_core.task_queue.recovery_controller import RecoveryController
 
 
 def log(event, **fields):
-    print(json.dumps({"event": event, **fields}, sort_keys=True))
+    print(json.dumps({"event": event, **fields}, sort_keys=True), flush=True)
+
+
+def cleanup_step(action, operation):
+    """Run one cleanup operation with an action-specific diagnostic."""
+    log("staging_cleanup_started", action=action)
+    try:
+        result = operation()
+    except Exception as exc:
+        log(
+            "staging_cleanup_failed",
+            action=action,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise
+    log("staging_cleanup_succeeded", action=action)
+    return result
 
 
 
@@ -73,13 +90,18 @@ def validate_runner_lease_expiry(storage, namespace):
             successor_write_persisted=True,
         )
     finally:
-        storage.delete(probe_key)
-        release = storage.runner_lease_release(new_owner, new_token)
+        cleanup_step("delete_lease_expiry_probe", lambda: storage.delete(probe_key))
+        release = cleanup_step(
+            "release_lease_expiry_successor",
+            lambda: storage.runner_lease_release(new_owner, new_token),
+        )
         if release.get("released") is not True:
             raise RuntimeError("Could not release staging lease-expiry successor lease")
 
 
 def main():
+    # Enable safe response metadata diagnostics for this isolated staging run.
+    os.environ.setdefault("UWP_STORAGE_DIAGNOSTICS", "true")
     storage = AppsScriptStorage(
         url=os.environ["STAGING_APPS_SCRIPT_URL"],
         token=os.environ["STAGING_APPS_SCRIPT_TOKEN"],
@@ -287,14 +309,17 @@ def main():
             for cleanup_task_id in (recovery_task_id, task_id):
                 if cleanup_task_id is not None:
                     try:
-                        active_manager.delete_task(cleanup_task_id)
+                        cleanup_step(
+                            f"delete_task_{cleanup_task_id}",
+                            lambda task_id=cleanup_task_id: active_manager.delete_task(task_id),
+                        )
                     except Exception as cleanup_exc:
                         log(
                             "staging_cleanup_task_failed",
                             error_type=type(cleanup_exc).__name__,
                         )
             try:
-                storage.delete(session_key)
+                cleanup_step("delete_runner_session_state", lambda: storage.delete(session_key))
             except Exception as cleanup_exc:
                 log(
                     "staging_cleanup_session_failed",
@@ -303,7 +328,10 @@ def main():
         for lease_name, lease in (("b", lease_b), ("a", lease_a)):
             if lease._started:
                 try:
-                    lease.release()
+                    cleanup_step(
+                        f"release_runner_lease_{lease_name}",
+                        lease.release,
+                    )
                 except Exception as cleanup_exc:
                     log(
                         "staging_cleanup_lease_release_failed",
