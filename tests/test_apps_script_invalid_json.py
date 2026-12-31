@@ -22,16 +22,23 @@ class InvalidJsonResponse:
 
 
 class InvalidJsonSession:
+    def __init__(self):
+        self.calls = []
+
     def post(self, *args, **kwargs):
+        self.calls.append({"args": args, "kwargs": kwargs})
         return InvalidJsonResponse()
 
 
-def test_invalid_json_is_not_mislabeled_as_network_error(monkeypatch, capsys):
+def test_invalid_json_is_not_mislabeled_as_network_error(monkeypatch, capsys, tmp_path):
+    report_path = tmp_path / "diagnostic-report.json"
     monkeypatch.setenv("UWP_STORAGE_DIAGNOSTICS", "true")
+    monkeypatch.setenv("UWP_DIAGNOSTIC_REPORT_PATH", str(report_path))
+    session = InvalidJsonSession()
     storage = AppsScriptStorage(
         url="https://script.google.com/macros/s/test-deployment/exec",
         token="never-print-this-token",
-        session=InvalidJsonSession(),
+        session=session,
     )
 
     with pytest.raises(RuntimeError, match="Storage API returned invalid JSON"):
@@ -46,3 +53,14 @@ def test_invalid_json_is_not_mislabeled_as_network_error(monkeypatch, capsys):
     assert "never-print-this-token" not in output
     assert "test-deployment" not in output
     assert "private response body" not in output
+    sent_payload = session.calls[0]["kwargs"]["json"]
+    assert sent_payload["action"] == "ping"
+    assert len(sent_payload["request_id"]) == 32
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["request_id"] == sent_payload["request_id"]
+    assert report["action"] == "ping"
+    assert report["category"] == "INVALID_JSON"
+    assert report["http_status"] == 200
+    assert report["content_type"] == "text/html; charset=utf-8"
+    assert "never-print-this-token" not in report_path.read_text(encoding="utf-8")
+    assert "test-deployment" not in report_path.read_text(encoding="utf-8")
