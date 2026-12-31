@@ -93,7 +93,7 @@ class AppsScriptStorage:
         try:
             with open(path, "w", encoding="utf-8") as diagnostic_file:
                 json.dump(report, diagnostic_file, ensure_ascii=False, indent=2)
-                diagnostic_file.write("\\n")
+                diagnostic_file.write("\n")
         except OSError as write_error:
             print(
                 "Apps Script diagnostic_report_write_failed "
