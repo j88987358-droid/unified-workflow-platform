@@ -103,7 +103,8 @@ function diagnosticNumber_(value) {
 }
 
 function dispatch_(ss, body) {
-  var action = String(body.action || '');
+  // Action names are API identifiers; reject non-strings instead of coercing them.
+  var action = typeof body.action === 'string' ? body.action.trim() : '';
   if (action === 'ping') return { success: true, status: 'CONNECTED' };
   if (action === 'get') return getValue_(ss, body.key);
   if (action === 'get_versioned') return getVersionedValue_(ss, body.key);
