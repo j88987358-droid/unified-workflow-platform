@@ -201,7 +201,7 @@ function fencedCompareAndSetValue_(ss, body) {
   var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var key = String(body.key);
   var row = findRow_(sheet, 1, key);
-  var currentRevision = row ? Number(sheet.getRange(row, 4).getValue() || 0) : 0;
+  var currentRevision = row ? storedNonNegativeInteger_(sheet.getRange(row, 4).getValue(), 'revision', 0) : 0;
   if (currentRevision !== expected) return { success: true, updated: false, conflict: true, revision: currentRevision };
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   var nextRevision = currentRevision + 1;
@@ -274,7 +274,8 @@ function leaseCheck_(ss, body) {
   var row = findRow_(sheet, 1, p.taskId);
   if (!row) return { success: true, valid: false, error: 'LEASE_NOT_FOUND' };
   var values = sheet.getRange(row, 2, 1, 2).getValues()[0];
-  var expiresAt = storedNonNegativeInteger_(values[1], 'lease expiry', 0);\n  var valid = String(values[0]) === p.owner && expiresAt > Date.now();
+  var expiresAt = storedNonNegativeInteger_(values[1], 'lease expiry', 0);
+  var valid = String(values[0]) === p.owner && expiresAt > Date.now();
   return { success: true, valid: valid, expires_at: expiresAt };
 }
 
@@ -376,7 +377,9 @@ function runnerLeaseCheck_(ss, body) {
   var row = findRow_(sheet, 1, 'platform');
   if (!row) return { success: true, valid: false, error: 'RUNNER_LEASE_NOT_FOUND' };
   var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
-  var storedFence = storedNonNegativeInteger_(values[2], 'stored fencing token', 0);\n  var storedExpiry = storedNonNegativeInteger_(values[1], 'runner lease expiry', 0);\n  var valid = String(values[0]) === p.owner && storedFence === p.fencingToken && storedExpiry > Date.now();
+  var storedFence = storedNonNegativeInteger_(values[2], 'stored fencing token', 0);
+  var storedExpiry = storedNonNegativeInteger_(values[1], 'runner lease expiry', 0);
+  var valid = String(values[0]) === p.owner && storedFence === p.fencingToken && storedExpiry > Date.now();
   return { success: true, valid: valid, expires_at: storedExpiry };
 }
 
@@ -386,7 +389,7 @@ function runnerLeaseRelease_(ss, body) {
   var row = findRow_(sheet, 1, 'platform');
   if (!row) return { success: true, released: false };
   var values = sheet.getRange(row, 2, 1, 3).getValues()[0];
-  if (String(values[0]) !== p.owner || Number(values[2]) !== p.fencingToken) return { success: true, released: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
+  if (String(values[0]) !== p.owner || storedNonNegativeInteger_(values[2], 'stored fencing token', 0) !== p.fencingToken) return { success: true, released: false, error: 'RUNNER_LEASE_OWNER_OR_FENCE_MISMATCH' };
   sheet.getRange(row, 2, 1, 2).setValues([['', 0]]);
   sheet.getRange(row, 5).setValue(new Date().toISOString());
   return { success: true, released: true };
@@ -432,7 +435,7 @@ function requireCurrentRunnerFence_(ss, body) {
   if (String(lease[0]) !== String(body.owner) || storedNonNegativeInteger_(lease[2], 'stored fencing token', 0) !== token) {
     throw new Error('STALE_RUNNER_FENCE');
   }
-  if (Number(lease[1]) <= Date.now()) throw new Error('RUNNER_LEASE_EXPIRED');
+  if (storedNonNegativeInteger_(lease[1], 'runner lease expiry', 0) <= Date.now()) throw new Error('RUNNER_LEASE_EXPIRED');
 }
 
 function leaseParams_(body) {
