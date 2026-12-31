@@ -15,7 +15,7 @@ This directory contains the server-side Web App endpoint consumed by `platform_c
 5. Copy the `/exec` URL into GitHub Actions secret `GOOGLE_APPS_SCRIPT_URL` and the same token into `GOOGLE_APPS_SCRIPT_TOKEN`.
 6. Run the repository's Apps Script live-storage workflow only after both secrets are configured.
 
-The API creates `Persistence`, `ExecutionLeases`, `RunnerLease`, `MonitoredItems`, and `AnalysisResults` tabs on first use. ScriptLock serializes reads/writes and lease transitions within this Apps Script project. Do not deploy a second independent Apps Script project against the same spreadsheet: ScriptLock is scoped to a script project, not globally across projects.
+The API creates `Persistence`, `ExecutionLeases`, `RunnerLease`, `MonitoredItems`, `AnalysisResults`, and `UWP_ERROR_DIAGNOSTICS` tabs on first use. Unhandled authenticated request exceptions are appended to `UWP_ERROR_DIAGNOSTICS` only while the request owns the project ScriptLock; fields are length-bounded and API tokens / spreadsheet IDs are redacted. Lock-acquisition failures are logged but are not written without the lock. ScriptLock serializes reads/writes and lease transitions within this Apps Script project. Do not deploy a second independent Apps Script project against the same spreadsheet: ScriptLock is scoped to a script project, not globally across projects.
 
 ## Actions
 
