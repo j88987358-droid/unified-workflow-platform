@@ -11,8 +11,11 @@ function doPost(e) {
   var requestStartedAt = Date.now();
   var lockWaitMs = null;
   var action = 'unknown';
+  var requestId = 'unavailable';
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    requestId = (typeof body.request_id === 'string' && body.request_id.trim())
+      ? body.request_id.trim().slice(0, 80) : Utilities.getUuid();
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
     action = String(body.action || 'unknown');
@@ -27,11 +30,13 @@ function doPost(e) {
     if (!spreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
     var ss = SpreadsheetApp.openById(spreadsheetId);
     var result = dispatch_(ss, body);
-    console.log(JSON.stringify({event: 'uwp_api_request', action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
+    result.request_id = requestId;
+    console.log(JSON.stringify({event: 'uwp_api_request', request_id: requestId, action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
     return json_(result);
   } catch (err) {
-    console.log(JSON.stringify({event: 'uwp_api_request_failed', action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error: safeError_(err)}));
-    return json_({ success: false, error: safeError_(err) });
+    var errorDetails = safeErrorDetails_(err);
+    console.log(JSON.stringify({event: 'uwp_api_request_failed', request_id: requestId, action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error_type: errorDetails.error_type, error: errorDetails.message, stack: errorDetails.stack}));
+    return json_({ success: false, request_id: requestId, error: errorDetails.message, error_type: errorDetails.error_type, stack: errorDetails.stack });
   } finally {
     try { if (lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
   }
@@ -386,6 +391,25 @@ function constantTimeEquals_(a, b) {
 
 function safeError_(err) {
   return String(err && err.message ? err.message : err).slice(0, 300);
+}
+
+function safeErrorDetails_(err) {
+  var props = PropertiesService.getScriptProperties();
+  var token = props.getProperty('UWP_API_TOKEN') || '';
+  var spreadsheetId = props.getProperty('UWP_SPREADSHEET_ID') || '';
+  var message = safeError_(err);
+  var stack = String(err && err.stack ? err.stack : '').slice(0, 1800);
+  [token, spreadsheetId].forEach(function(secret) {
+    if (secret) {
+      message = message.split(secret).join('[REDACTED]');
+      stack = stack.split(secret).join('[REDACTED]');
+    }
+  });
+  return {
+    message: message,
+    error_type: String(err && err.name ? err.name : 'Error').slice(0, 80),
+    stack: stack || 'Stack trace unavailable'
+  };
 }
 
 function json_(value) {
