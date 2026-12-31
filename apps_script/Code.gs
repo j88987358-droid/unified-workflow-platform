@@ -15,7 +15,7 @@ function doPost(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     requestId = (typeof body.request_id === 'string' && body.request_id.trim())
-      ? body.request_id.trim().slice(0, 80) : Utilities.getUuid();
+      ? body.request_id.trim().slice(0, 80) : createRequestId_();
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
     action = String(body.action || 'unknown');
@@ -387,6 +387,15 @@ function constantTimeEquals_(a, b) {
   var diff = 0;
   for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+function createRequestId_() {
+  // Apps Script uses Utilities.getUuid(); the fallback also supports the
+  // Node-based backend test harness where Apps Script services are absent.
+  if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.getUuid === 'function') {
+    return Utilities.getUuid();
+  }
+  return 'uwp-' + String(Date.now()) + '-' + String(Math.random()).slice(2);
 }
 
 function safeError_(err) {
