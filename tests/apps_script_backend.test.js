@@ -266,3 +266,39 @@ test('delete preserves the CAS revision and stale writers cannot recreate a dele
   assert.equal(recreated.revision, 3);
   assert.deepEqual(JSON.parse(JSON.stringify(call('get', { key: 'aba-key' }).value)), { count: 3 });
 });
+
+
+test('persists sanitized Apps Script exceptions to the append-only diagnostics sheet', () => {
+  const first = call('get', { key: null });
+  assert.equal(first.success, false);
+  assert.match(first.error, /key is required/);
+
+  const sheet = spreadsheet.getSheetByName('UWP_ERROR_DIAGNOSTICS');
+  assert.ok(sheet, 'diagnostics sheet must be created on first server-side exception');
+  assert.deepEqual(sheet.data[0], [
+    'timestamp', 'request_id', 'action', 'error_type',
+    'error', 'stack', 'lock_wait_ms', 'total_ms'
+  ]);
+  assert.equal(sheet.getLastRow(), 2);
+  const firstRow = sheet.data[1];
+  assert.equal(firstRow[2], 'get');
+  assert.equal(firstRow[3], 'Error');
+  assert.match(firstRow[4], /key is required/);
+  assert.ok(String(firstRow[1]).length > 0, 'request correlation ID must be stored');
+  assert.ok(String(firstRow[5]).length > 0, 'server stack must be stored');
+  assert.equal(JSON.stringify(firstRow).includes('test-secret'), false);
+
+  const second = call('get', { key: undefined });
+  assert.equal(second.success, false);
+  assert.equal(sheet.getLastRow(), 3, 'each failure appends one new diagnostics row');
+  assert.notEqual(sheet.data[1][1], sheet.data[2][1], 'each request must have a distinct request ID');
+});
+
+test('diagnostic field helpers handle nulls and bound oversized values', () => {
+  assert.equal(context.diagnosticText_(null, 10), '');
+  assert.equal(context.diagnosticText_(undefined, 10), '');
+  assert.equal(context.diagnosticText_('x'.repeat(30), 10).length, 10);
+  assert.equal(context.diagnosticNumber_(null), '');
+  assert.equal(context.diagnosticNumber_('not-a-number'), '');
+  assert.equal(context.diagnosticNumber_('12'), 12);
+});
