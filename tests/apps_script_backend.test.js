@@ -369,3 +369,33 @@ test('lease duration rejects null, strings, booleans, fractions and out-of-range
   assert.equal(defaultLease.acquired, true);
   assert.equal(defaultLease.expires_at - Date.now() <= 180000, true);
 });
+
+test('compare-and-set revision rejects null, strings, booleans and fractions', () => {
+  for (const expected_revision of [null, '0', '', true, false, 0.5, -1]) {
+    const plain = call('compare_and_set', {
+      key: 'strict-revision-' + String(expected_revision),
+      expected_revision, new_value: { invalid: true }
+    });
+    assert.equal(plain.success, false);
+    assert.match(plain.error, /expected_revision must be a non-negative integer/);
+  }
+
+  const acquired = call('runner_lease_acquire', {
+    owner: 'strict-revision-fence-runner', lease_seconds: 180
+  });
+  assert.equal(acquired.acquired, true);
+  const fenced = call('fenced_compare_and_set', {
+    key: 'strict-fenced-revision', owner: 'strict-revision-fence-runner',
+    fencing_token: acquired.fencing_token, expected_revision: null,
+    new_value: { invalid: true }
+  });
+  assert.equal(fenced.success, false);
+  assert.match(fenced.error, /expected_revision must be a non-negative integer/);
+  assert.equal(call('runner_lease_release', {
+    owner: 'strict-revision-fence-runner', fencing_token: acquired.fencing_token
+  }).released, true);
+
+  assert.equal(call('compare_and_set', {
+    key: 'strict-revision-valid', expected_revision: 0, new_value: { valid: true }
+  }).updated, true);
+});
