@@ -72,7 +72,8 @@ class AppsScriptStorage:
             return
         from urllib.parse import urlsplit
 
-        response = response or None
+        if response is None:
+            response = None
         final_url = getattr(response, "url", "") if response else ""
         parsed = urlsplit(final_url)
         headers = getattr(response, "headers", {}) if response else {}
