@@ -82,7 +82,8 @@ test('serializes each request through the Apps Script project lock', () => {
   const waitsBefore = lockStats.waits;
   const releasesBefore = lockStats.releases;
   assert.equal(call('ping').status, 'CONNECTED');
-  assert.equal(lockStats.waits, waitsBefore + 1);\n  assert.equal(lockStats.lastWaitMs, 15000);
+  assert.equal(lockStats.waits, waitsBefore + 1);
+  assert.equal(lockStats.lastWaitMs, 15000);
   assert.equal(lockStats.releases, releasesBefore + 1);
 });
 
