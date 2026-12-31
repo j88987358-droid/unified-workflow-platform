@@ -24,13 +24,13 @@ class Spreadsheet {
 }
 
 const spreadsheet = new Spreadsheet();
-const lockStats = { waits: 0, releases: 0 };
+const lockStats = { waits: 0, releases: 0, acquire: true, lastWaitMs: 0 };
 const context = {
   Date, JSON, String, Number, Math, isFinite,
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({ UWP_API_TOKEN: 'test-secret', UWP_SPREADSHEET_ID: 'sheet-id' })[k] || null }) },
   SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },
   LockService: { getScriptLock: () => ({
-    waitLock() { lockStats.waits += 1; },
+    tryLock(ms) { lockStats.waits += 1; lockStats.lastWaitMs = ms; return lockStats.acquire; },
     hasLock: () => true,
     releaseLock() { lockStats.releases += 1; }
   }) },
@@ -82,7 +82,7 @@ test('serializes each request through the Apps Script project lock', () => {
   const waitsBefore = lockStats.waits;
   const releasesBefore = lockStats.releases;
   assert.equal(call('ping').status, 'CONNECTED');
-  assert.equal(lockStats.waits, waitsBefore + 1);
+  assert.equal(lockStats.waits, waitsBefore + 1);\n  assert.equal(lockStats.lastWaitMs, 15000);
   assert.equal(lockStats.releases, releasesBefore + 1);
 });
 
@@ -169,7 +169,7 @@ test('monitoring upserts require the current global runner fence', () => {
   const record = { source: 'reddit', source_id: 'monitor-1', title: 'Safe write' };
   const missingFence = call('monitor_upsert', { record });
   assert.equal(missingFence.success, false);
-  assert.equal(missingFence.error, 'owner is required');
+  assert.match(missingFence.error, /owner must be a non-empty string/);
   const staleFence = call('monitor_upsert', {
     record, owner: 'monitor-runner-b', fencing_token: acquired.fencing_token
   });
@@ -303,4 +303,43 @@ test('diagnostic field helpers handle nulls and bound oversized values', () => {
   assert.equal(context.diagnosticNumber_(null), '');
   assert.equal(context.diagnosticNumber_('not-a-number'), '');
   assert.equal(context.diagnosticNumber_('12'), 12);
+});
+\ntest('returns retryable LOCK_BUSY when the 15-second project lock cannot be acquired', () => {
+  const releasesBefore = lockStats.releases;
+  lockStats.acquire = false;
+  try {
+    const result = call('ping');
+    assert.deepEqual(result, { success: false, error: 'LOCK_BUSY', retryable: true });
+    assert.equal(lockStats.releases, releasesBefore, 'a lock not acquired must not be released');
+  } finally {
+    lockStats.acquire = true;
+  }
+});
+
+test('string fields reject null, undefined, numbers and blank strings', () => {
+  for (const key of [null, 123, '', '   ']) {
+    const result = call('get', { key });
+    assert.equal(result.success, false);
+    assert.match(result.error, /key must be a non-empty string/);
+  }
+  const missing = call('get', {});
+  assert.equal(missing.success, false);
+  assert.match(missing.error, /key must be a non-empty string/);
+
+  const acquired = call('runner_lease_acquire', { owner: 'strict-string-owner' });
+  assert.equal(acquired.acquired, true);
+  const invalidOwner = call('runner_lease_check', {
+    owner: 123, fencing_token: acquired.fencing_token
+  });
+  assert.equal(invalidOwner.success, false);
+  assert.match(invalidOwner.error, /owner must be a non-empty string/);
+  assert.equal(call('runner_lease_release', {
+    owner: 'strict-string-owner', fencing_token: acquired.fencing_token
+  }).released, true);
+});
+
+test('diagnostic text neutralizes spreadsheet formula prefixes', () => {
+  for (const prefix of ['=', '+', '-', '@']) {
+    assert.equal(context.diagnosticText_(prefix + '1+1', 20), "'" + prefix + '1+1');
+  }
 });
