@@ -345,3 +345,27 @@ test('diagnostic text neutralizes spreadsheet formula prefixes', () => {
     assert.equal(context.diagnosticText_(prefix + '1+1', 20), "'" + prefix + '1+1');
   }
 });
+
+test('lease duration rejects null, strings, booleans, fractions and out-of-range values', () => {
+  const invalidDurations = [null, '180', '', true, false, 0, 29, 86401, 30.5];
+  for (const lease_seconds of invalidDurations) {
+    const taskLease = call('lease_start', {
+      task_id: 'invalid-duration-task', owner: 'duration-runner', lease_seconds
+    });
+    assert.equal(taskLease.success, false);
+    assert.match(taskLease.error, /lease_seconds must be an integer between 30 and 86400/);
+
+    const runnerLease = call('runner_lease_acquire', {
+      owner: 'invalid-duration-runner', lease_seconds
+    });
+    assert.equal(runnerLease.success, false);
+    assert.match(runnerLease.error, /lease_seconds must be an integer between 30 and 86400/);
+  }
+
+  assert.equal(call('lease_start', {
+    task_id: 'valid-duration-task', owner: 'duration-runner', lease_seconds: 30
+  }).valid, true);
+  const defaultLease = call('runner_lease_acquire', { owner: 'default-duration-runner' });
+  assert.equal(defaultLease.acquired, true);
+  assert.equal(defaultLease.expires_at - Date.now() <= 180000, true);
+});
