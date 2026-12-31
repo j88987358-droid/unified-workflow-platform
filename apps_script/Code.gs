@@ -8,6 +8,7 @@
  */
 function doPost(e) {
   var lock = LockService.getScriptLock();
+  var ss = null;
   var requestStartedAt = Date.now();
   var lockWaitMs = null;
   var action = 'unknown';
@@ -28,18 +29,75 @@ function doPost(e) {
     var dispatchStartedAt = Date.now();
     var spreadsheetId = props.getProperty('UWP_SPREADSHEET_ID');
     if (!spreadsheetId) throw new Error('UWP_SPREADSHEET_ID is not configured');
-    var ss = SpreadsheetApp.openById(spreadsheetId);
+    ss = SpreadsheetApp.openById(spreadsheetId);
     var result = dispatch_(ss, body);
     result.request_id = requestId;
     console.log(JSON.stringify({event: 'uwp_api_request', request_id: requestId, action: action, lock_wait_ms: lockWaitMs, dispatch_ms: Date.now() - dispatchStartedAt, total_ms: Date.now() - requestStartedAt, success: !!result.success}));
     return json_(result);
   } catch (err) {
     var errorDetails = safeErrorDetails_(err);
+    try {
+      // Persist only while this request owns the project lock. If lock acquisition
+      // failed, skip the sheet write rather than racing another request.
+      if (lock && lock.hasLock()) {
+        if (!ss) {
+          var diagnosticSpreadsheetId = PropertiesService.getScriptProperties().getProperty('UWP_SPREADSHEET_ID');
+          if (diagnosticSpreadsheetId) ss = SpreadsheetApp.openById(diagnosticSpreadsheetId);
+        }
+        if (ss) appendErrorDiagnostic_(ss, {
+          timestamp: new Date().toISOString(),
+          request_id: requestId,
+          action: action,
+          error_type: errorDetails.error_type,
+          error: errorDetails.message,
+          stack: errorDetails.stack,
+          lock_wait_ms: lockWaitMs,
+          total_ms: Date.now() - requestStartedAt
+        });
+      }
+    } catch (diagnosticError) {
+      console.log(JSON.stringify({
+        event: 'uwp_api_error_diagnostic_persist_failed',
+        request_id: requestId,
+        error: safeError_(diagnosticError)
+      }));
+    }
     console.log(JSON.stringify({event: 'uwp_api_request_failed', request_id: requestId, action: action, lock_wait_ms: lockWaitMs, total_ms: Date.now() - requestStartedAt, error_type: errorDetails.error_type, error: errorDetails.message, stack: errorDetails.stack}));
     return json_({ success: false, request_id: requestId, error: errorDetails.message, error_type: errorDetails.error_type, stack: errorDetails.stack });
   } finally {
     try { if (lock.hasLock()) lock.releaseLock(); } catch (ignored) {}
   }
+}
+
+function appendErrorDiagnostic_(ss, details) {
+  var headers = [
+    'timestamp', 'request_id', 'action', 'error_type',
+    'error', 'stack', 'lock_wait_ms', 'total_ms'
+  ];
+  var sheet = ensureSheet_(ss, 'UWP_ERROR_DIAGNOSTICS', headers);
+  var row = Math.max(sheet.getLastRow() + 1, 2);
+  sheet.getRange(row, 1, 1, headers.length).setValues([[
+    diagnosticText_(details.timestamp, 40),
+    diagnosticText_(details.request_id, 80),
+    diagnosticText_(details.action, 100),
+    diagnosticText_(details.error_type, 80),
+    diagnosticText_(details.error, 500),
+    diagnosticText_(details.stack, 1800),
+    diagnosticNumber_(details.lock_wait_ms),
+    diagnosticNumber_(details.total_ms)
+  ]]);
+  return { success: true, row: row };
+}
+
+function diagnosticText_(value, maxLength) {
+  if (value === null || value === undefined) return '';
+  return String(value).slice(0, maxLength);
+}
+
+function diagnosticNumber_(value) {
+  if (value === null || value === undefined || value === '') return '';
+  var number = Number(value);
+  return isFinite(number) ? number : '';
 }
 
 function dispatch_(ss, body) {
