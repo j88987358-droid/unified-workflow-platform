@@ -28,7 +28,7 @@ const lockStats = { waits: 0, releases: 0, acquire: true, lastWaitMs: 0 };
 const context = {
   Date, JSON, String, Number, Math, isFinite,
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({ UWP_API_TOKEN: 'test-secret', UWP_SPREADSHEET_ID: 'sheet-id' })[k] || null }) },
-  SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },
+  SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },\n  getTestSheet: name => spreadsheet.getSheetByName(name),
   LockService: { getScriptLock: () => ({
     tryLock(ms) { lockStats.waits += 1; lockStats.lastWaitMs = ms; return lockStats.acquire; },
     hasLock: () => lockStats.acquire,
@@ -382,7 +382,41 @@ test('lease duration rejects null, strings, booleans, fractions and out-of-range
   }).released, true);
 });
 
-test('compare-and-set revision rejects null, strings, booleans and fractions', () => {
+
+test('corrupt persisted revisions and lease numbers are rejected instead of coerced', () => {
+  call('set', { key: 'corrupt-revision-key', value: { ok: true } });
+  const persistence = context.getTestSheet('Persistence');
+  const revisionRow = persistence.data.findIndex((row, index) => index > 0 && row[0] === 'corrupt-revision-key');
+  assert.ok(revisionRow > 0);
+  persistence.data[revisionRow][3] = 'not-a-number';
+  const badRevision = call('compare_and_set', {
+    key: 'corrupt-revision-key', expected_revision: 1, new_value: { bad: true }
+  });
+  assert.equal(badRevision.success, false);
+  assert.match(badRevision.error, /revision in storage must be a non-negative integer/);
+
+  const acquired = call('runner_lease_acquire', { owner: 'corrupt-storage-runner', lease_seconds: 180 });
+  assert.equal(acquired.acquired, true);
+  const leaseSheet = context.getTestSheet('RunnerLease');
+  leaseSheet.data[1][2] = 'NaN';
+  const badExpiry = call('runner_lease_check', {
+    owner: 'corrupt-storage-runner', fencing_token: acquired.fencing_token
+  });
+  assert.equal(badExpiry.success, false);
+  assert.match(badExpiry.error, /runner lease expiry in storage must be a non-negative integer/);
+  leaseSheet.data[1][2] = acquired.expires_at;
+  leaseSheet.data[1][3] = '1';
+  const badFence = call('runner_lease_check', {
+    owner: 'corrupt-storage-runner', fencing_token: acquired.fencing_token
+  });
+  assert.equal(badFence.success, false);
+  assert.match(badFence.error, /stored fencing token in storage must be a non-negative integer/);
+  leaseSheet.data[1][3] = acquired.fencing_token;
+  assert.equal(call('runner_lease_release', {
+    owner: 'corrupt-storage-runner', fencing_token: acquired.fencing_token
+  }).released, true);
+});
+\ntest('compare-and-set revision rejects null, strings, booleans and fractions', () => {
   for (const expected_revision of [null, '0', '', true, false, 0.5, -1]) {
     const plain = call('compare_and_set', {
       key: 'strict-revision-' + String(expected_revision),
