@@ -274,7 +274,7 @@ test('persists sanitized Apps Script exceptions to the append-only diagnostics s
   const rowsBefore = existingSheet ? existingSheet.getLastRow() : 0;
   const first = call('get', { key: null });
   assert.equal(first.success, false);
-  assert.match(first.error, /key is required/);
+  assert.match(first.error, /key must be a non-empty string/);
 
   const sheet = spreadsheet.getSheetByName('UWP_ERROR_DIAGNOSTICS');
   assert.ok(sheet, 'diagnostics sheet must be created on first server-side exception');
