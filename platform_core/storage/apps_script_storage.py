@@ -1,5 +1,8 @@
+import json
 import os
 import time
+import uuid
+from datetime import datetime, timezone
 
 import requests
 
@@ -62,10 +65,49 @@ class AppsScriptStorage:
         self.session = session or requests.Session()
         self._monitoring_fencing_context = None
 
+    def _write_diagnostic(self, request_id, action, category, error_type,
+                          started, response=None):
+        """Write a secret-free failure record for GitHub Actions artifacts."""
+        if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() != "true":
+            return
+        from urllib.parse import urlsplit
+
+        response = response or None
+        final_url = getattr(response, "url", "") if response else ""
+        parsed = urlsplit(final_url)
+        headers = getattr(response, "headers", {}) if response else {}
+        history = getattr(response, "history", []) if response else []
+        report = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "request_id": request_id,
+            "action": action,
+            "category": category,
+            "error_type": error_type,
+            "http_status": getattr(response, "status_code", None) if response else None,
+            "content_type": headers.get("Content-Type") if hasattr(headers, "get") else None,
+            "final_host": parsed.netloc or None,
+            "redirect_count": len(history),
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+        }
+        path = os.environ.get("UWP_DIAGNOSTIC_REPORT_PATH", "diagnostic-report.json")
+        try:
+            with open(path, "w", encoding="utf-8") as diagnostic_file:
+                json.dump(report, diagnostic_file, ensure_ascii=False, indent=2)
+                diagnostic_file.write("\\n")
+        except OSError as write_error:
+            print(
+                "Apps Script diagnostic_report_write_failed "
+                f"request_id={request_id} error_type={type(write_error).__name__}"
+            )
+
     def _request(self, action, key=None, value=None, **extra):
+        if not isinstance(action, str) or not action.strip():
+            raise ValueError("action must be a non-empty string")
+        request_id = uuid.uuid4().hex
         payload = {
             "token": self.token,
-            "action": action
+            "action": action,
+            "request_id": request_id,
         }
 
         if key is not None:
@@ -122,6 +164,10 @@ class AppsScriptStorage:
                 from urllib.parse import urlsplit
 
                 response_obj = locals().get("response")
+                self._write_diagnostic(
+                    request_id, action, "INVALID_JSON", type(exc).__name__,
+                    started, response_obj,
+                )
                 final_url = getattr(response_obj, "url", "") if response_obj else ""
                 parsed = urlsplit(final_url)
                 history = getattr(response_obj, "history", []) if response_obj else []
@@ -177,10 +223,15 @@ class AppsScriptStorage:
                     f"elapsed={time.monotonic() - started:.2f}s"
                 )
             raise RuntimeError(
-                "Storage API returned invalid JSON"
+                f"Storage API returned invalid JSON (request_id={request_id})"
             ) from exc
 
         except requests.RequestException as exc:
+            response_obj = locals().get("response")
+            self._write_diagnostic(
+                request_id, action, "HTTP_OR_NETWORK_ERROR", type(exc).__name__,
+                started, response_obj,
+            )
             if os.environ.get("UWP_STORAGE_DIAGNOSTICS", "").lower() == "true":
                 print(f"Apps Script action={action} failed_after={time.monotonic() - started:.2f}s error_type={type(exc).__name__}")
             raise RuntimeError(
@@ -188,16 +239,24 @@ class AppsScriptStorage:
             ) from exc
 
         if not isinstance(result, dict):
+            self._write_diagnostic(
+                request_id, action, "INVALID_RESPONSE_TYPE", type(result).__name__,
+                started, locals().get("response"),
+            )
             raise RuntimeError(
-                "Storage API returned an invalid response"
+                f"Storage API returned an invalid response (request_id={request_id})"
             )
 
         if not result.get("success"):
             # Include the operation name in failures so staging diagnostics can
             # identify which backend action is missing without exposing secrets.
             api_error = result.get("error", "Storage API operation failed")
+            self._write_diagnostic(
+                request_id, action, "API_REJECTED", str(api_error)[:100],
+                started, locals().get("response"),
+            )
             raise RuntimeError(
-                f"Storage API action '{action}' failed: {api_error}"
+                f"Storage API action '{action}' failed: {api_error} (request_id={request_id})"
             )
 
         return result
