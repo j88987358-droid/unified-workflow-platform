@@ -290,10 +290,19 @@ function leaseRelease_(ss, body) {
   return { success: true, released: true };
 }
 
+function leaseSeconds_(body) {
+  if (!Object.prototype.hasOwnProperty.call(body, 'lease_seconds') || body.lease_seconds === undefined) return 180;
+  var seconds = body.lease_seconds;
+  if (typeof seconds !== 'number' || !isFinite(seconds) ||
+      Math.floor(seconds) !== seconds || seconds < 30 || seconds > 86400) {
+    throw new Error('lease_seconds must be an integer between 30 and 86400');
+  }
+  return seconds;
+}
+
 function runnerLeaseParams_(body, requireFencingToken) {
   requireString_(body.owner, 'owner');
-  var seconds = Number(body.lease_seconds || 180);
-  if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
+  var seconds = leaseSeconds_(body);
   var hasToken = body.fencing_token !== undefined;
   var token = body.fencing_token;
   if ((requireFencingToken && !hasToken) ||
@@ -411,8 +420,7 @@ function requireCurrentRunnerFence_(ss, body) {
 function leaseParams_(body) {
   requireString_(body.task_id, 'task_id');
   requireString_(body.owner, 'owner');
-  var seconds = Number(body.lease_seconds || 180);
-  if (!isFinite(seconds) || seconds < 30 || seconds > 86400) throw new Error('lease_seconds must be between 30 and 86400');
+  var seconds = leaseSeconds_(body);
   return { taskId: String(body.task_id), owner: String(body.owner), seconds: Math.floor(seconds) };
 }
 
