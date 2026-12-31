@@ -19,6 +19,9 @@ jobs:
   storage-diagnostic-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      UWP_STORAGE_DIAGNOSTICS: "true"
+      UWP_DIAGNOSTIC_REPORT_PATH: diagnostic-report.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,3 +37,11 @@ jobs:
         run: python -m pytest -q tests/test_apps_script_invalid_json.py tests/test_apps_script_lease.py
       - name: Compile source task handoff script
         run: python -m py_compile scripts/run_staging_source_task_handoff.py platform_core/storage/apps_script_storage.py
+      - name: Upload failure diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apps-script-storage-diagnostic-report
+          path: diagnostic-report.json
+          if-no-files-found: ignore
+          retention-days: 14
