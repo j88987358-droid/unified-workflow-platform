@@ -5,6 +5,8 @@ on:
     branches:
       - work/p1-global-fencing-enforcement
     paths:
+      - "apps_script/Code.gs"
+      - "tests/apps_script_backend.test.js"
       - "platform_core/storage/apps_script_storage.py"
       - "scripts/run_staging_source_task_handoff.py"
       - "tests/test_apps_script_invalid_json.py"
@@ -26,6 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: work/p1-global-fencing-enforcement
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Apps Script backend regression tests
+        run: node --test tests/apps_script_backend.test.js
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
