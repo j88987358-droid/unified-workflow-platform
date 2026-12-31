@@ -93,7 +93,7 @@ function diagnosticText_(value, maxLength) {
   if (value === null || value === undefined) return '';
   var text = String(value).slice(0, maxLength);
   // Prevent untrusted diagnostics from being interpreted as spreadsheet formulas.
-  return /^[=+\\-@]/.test(text) ? "'" + text : text;
+  return ['=', '+', '-', '@'].indexOf(text.charAt(0)) !== -1 ? "'" + text : text;
 }
 
 function diagnosticNumber_(value) {
