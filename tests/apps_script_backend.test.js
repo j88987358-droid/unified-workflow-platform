@@ -305,7 +305,8 @@ test('diagnostic field helpers handle nulls and bound oversized values', () => {
   assert.equal(context.diagnosticNumber_('not-a-number'), '');
   assert.equal(context.diagnosticNumber_('12'), 12);
 });
-\ntest('returns retryable LOCK_BUSY when the 15-second project lock cannot be acquired', () => {
+
+test('returns retryable LOCK_BUSY when the 15-second project lock cannot be acquired', () => {
   const releasesBefore = lockStats.releases;
   lockStats.acquire = false;
   try {
