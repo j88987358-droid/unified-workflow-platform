@@ -44,6 +44,15 @@ function call(action, extra = {}, token = 'test-secret') {
 }
 
 test('rejects unauthorized requests', () => assert.equal(call('ping', {}, 'bad').error, 'UNAUTHORIZED'));
+test('action names reject non-string and blank values without coercion', () => {
+  for (const action of [null, 123, true, '', '   ']) {
+    const result = call(action);
+    assert.equal(result.success, false);
+    assert.equal(result.error, 'UNKNOWN_ACTION');
+  }
+  assert.equal(call('ping').status, 'CONNECTED');
+});
+
 test('ping and key-value persistence', () => {
   assert.equal(call('ping').status, 'CONNECTED');
   assert.equal(call('set', { key: 'alpha', value: { count: 7 } }).success, true);
