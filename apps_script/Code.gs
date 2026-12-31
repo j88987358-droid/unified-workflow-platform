@@ -439,6 +439,7 @@ function findRow_(sheet, column, value) {
 }
 
 function requireString_(value, name) {
+  // Do not coerce numbers, dates, null, or undefined into API identifier strings.
   if (typeof value !== 'string' || value.trim() === '') throw new Error(name + ' must be a non-empty string');
 }
 
