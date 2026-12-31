@@ -269,6 +269,8 @@ test('delete preserves the CAS revision and stale writers cannot recreate a dele
 
 
 test('persists sanitized Apps Script exceptions to the append-only diagnostics sheet', () => {
+  const existingSheet = spreadsheet.getSheetByName('UWP_ERROR_DIAGNOSTICS');
+  const rowsBefore = existingSheet ? existingSheet.getLastRow() : 0;
   const first = call('get', { key: null });
   assert.equal(first.success, false);
   assert.match(first.error, /key is required/);
@@ -279,8 +281,8 @@ test('persists sanitized Apps Script exceptions to the append-only diagnostics s
     'timestamp', 'request_id', 'action', 'error_type',
     'error', 'stack', 'lock_wait_ms', 'total_ms'
   ]);
-  assert.equal(sheet.getLastRow(), 2);
-  const firstRow = sheet.data[1];
+  assert.equal(sheet.getLastRow(), rowsBefore + 1);
+  const firstRow = sheet.data[rowsBefore];
   assert.equal(firstRow[2], 'get');
   assert.equal(firstRow[3], 'Error');
   assert.match(firstRow[4], /key is required/);
@@ -290,8 +292,8 @@ test('persists sanitized Apps Script exceptions to the append-only diagnostics s
 
   const second = call('get', { key: undefined });
   assert.equal(second.success, false);
-  assert.equal(sheet.getLastRow(), 3, 'each failure appends one new diagnostics row');
-  assert.notEqual(sheet.data[1][1], sheet.data[2][1], 'each request must have a distinct request ID');
+  assert.equal(sheet.getLastRow(), rowsBefore + 2, 'each failure appends one new diagnostics row');
+  assert.notEqual(sheet.data[rowsBefore][1], sheet.data[rowsBefore + 1][1], 'each request must have a distinct request ID');
 });
 
 test('diagnostic field helpers handle nulls and bound oversized values', () => {
