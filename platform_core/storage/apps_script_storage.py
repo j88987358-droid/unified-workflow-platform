@@ -72,19 +72,17 @@ class AppsScriptStorage:
             return
         from urllib.parse import urlsplit
 
-        if response is None:
-            response = None
-        final_url = getattr(response, "url", "") if response else ""
+        final_url = getattr(response, "url", "") if response is not None else ""
         parsed = urlsplit(final_url)
-        headers = getattr(response, "headers", {}) if response else {}
-        history = getattr(response, "history", []) if response else []
+        headers = getattr(response, "headers", {}) if response is not None else {}
+        history = getattr(response, "history", []) if response is not None else []
         report = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "request_id": request_id,
             "action": action,
             "category": category,
             "error_type": error_type,
-            "http_status": getattr(response, "status_code", None) if response else None,
+            "http_status": getattr(response, "status_code", None) if response is not None else None,
             "content_type": headers.get("Content-Type") if hasattr(headers, "get") else None,
             "final_host": parsed.netloc or None,
             "redirect_count": len(history),
