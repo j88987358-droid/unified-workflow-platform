@@ -88,6 +88,13 @@ class AppsScriptStorage:
             "redirect_count": len(history),
             "elapsed_seconds": round(time.monotonic() - started, 3),
         }
+        # Server-side Apps Script errors are already sanitized before they
+        # are returned. Preserve their correlation and stack evidence.
+        if isinstance(response, dict):
+            for field in ("request_id", "error_type", "error", "stack"):
+                value = response.get(field)
+                if isinstance(value, str) and value:
+                    report["server_" + field] = value[:1800]
         path = os.environ.get("UWP_DIAGNOSTIC_REPORT_PATH", "diagnostic-report.json")
         try:
             with open(path, "w", encoding="utf-8") as diagnostic_file:
@@ -252,7 +259,7 @@ class AppsScriptStorage:
             api_error = result.get("error", "Storage API operation failed")
             self._write_diagnostic(
                 request_id, action, "API_REJECTED", str(api_error)[:100],
-                started, locals().get("response"),
+                started, result,
             )
             raise RuntimeError(
                 f"Storage API action '{action}' failed: {api_error} (request_id={request_id})"
