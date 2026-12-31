@@ -368,6 +368,9 @@ test('lease duration rejects null, strings, booleans, fractions and out-of-range
   const defaultLease = call('runner_lease_acquire', { owner: 'default-duration-runner' });
   assert.equal(defaultLease.acquired, true);
   assert.equal(defaultLease.expires_at - Date.now() <= 180000, true);
+  assert.equal(call('runner_lease_release', {
+    owner: 'default-duration-runner', fencing_token: defaultLease.fencing_token
+  }).released, true);
 });
 
 test('compare-and-set revision rejects null, strings, booleans and fractions', () => {
