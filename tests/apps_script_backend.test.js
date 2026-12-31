@@ -31,7 +31,7 @@ const context = {
   SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },
   LockService: { getScriptLock: () => ({
     tryLock(ms) { lockStats.waits += 1; lockStats.lastWaitMs = ms; return lockStats.acquire; },
-    hasLock: () => true,
+    hasLock: () => lockStats.acquire,
     releaseLock() { lockStats.releases += 1; }
   }) },
   ContentService: { MimeType: { JSON: 'application/json' }, createTextOutput: text => ({ text, setMimeType() { return this; } }) }
