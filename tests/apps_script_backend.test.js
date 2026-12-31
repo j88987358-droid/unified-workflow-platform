@@ -28,7 +28,8 @@ const lockStats = { waits: 0, releases: 0, acquire: true, lastWaitMs: 0 };
 const context = {
   Date, JSON, String, Number, Math, isFinite,
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => ({ UWP_API_TOKEN: 'test-secret', UWP_SPREADSHEET_ID: 'sheet-id' })[k] || null }) },
-  SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },\n  getTestSheet: name => spreadsheet.getSheetByName(name),
+  SpreadsheetApp: { openById: id => { assert.equal(id, 'sheet-id'); return spreadsheet; } },
+  getTestSheet: name => spreadsheet.getSheetByName(name),
   LockService: { getScriptLock: () => ({
     tryLock(ms) { lockStats.waits += 1; lockStats.lastWaitMs = ms; return lockStats.acquire; },
     hasLock: () => lockStats.acquire,
@@ -416,7 +417,8 @@ test('corrupt persisted revisions and lease numbers are rejected instead of coer
     owner: 'corrupt-storage-runner', fencing_token: acquired.fencing_token
   }).released, true);
 });
-\ntest('compare-and-set revision rejects null, strings, booleans and fractions', () => {
+
+test('compare-and-set revision rejects null, strings, booleans and fractions', () => {
   for (const expected_revision of [null, '0', '', true, false, 0.5, -1]) {
     const plain = call('compare_and_set', {
       key: 'strict-revision-' + String(expected_revision),
