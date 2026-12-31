@@ -144,11 +144,18 @@ function getVersionedValue_(ss, key) {
   return { success: true, found: !deleted, value: deleted ? null : JSON.parse(String(values[0])), revision: Number(values[2] || 0) };
 }
 
+function expectedRevision_(value) {
+  if (typeof value !== 'number' || !isFinite(value) ||
+      value < 0 || Math.floor(value) !== value) {
+    throw new Error('expected_revision must be a non-negative integer');
+  }
+  return value;
+}
+
 function compareAndSetValue_(ss, body) {
   requireString_(body.key, 'key');
   if (body.expected_revision === undefined || body.new_value === undefined) throw new Error('expected_revision and new_value are required');
-  var expected = Number(body.expected_revision);
-  if (!isFinite(expected) || expected < 0 || Math.floor(expected) !== expected) throw new Error('expected_revision must be a non-negative integer');
+  var expected = expectedRevision_(body.expected_revision);
   var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var key = String(body.key);
   var row = findRow_(sheet, 1, key);
@@ -178,8 +185,7 @@ function fencedCompareAndSetValue_(ss, body) {
   }
   if (Number(lease[1]) <= Date.now()) return { success: false, error: 'RUNNER_LEASE_EXPIRED' };
 
-  var expected = Number(body.expected_revision);
-  if (!isFinite(expected) || expected < 0 || Math.floor(expected) !== expected) throw new Error('expected_revision must be a non-negative integer');
+  var expected = expectedRevision_(body.expected_revision);
   var sheet = ensureSheet_(ss, 'Persistence', ['key', 'value_json', 'updated_at', 'revision', 'deleted']);
   var key = String(body.key);
   var row = findRow_(sheet, 1, key);
