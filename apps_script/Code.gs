@@ -19,12 +19,12 @@ function doPost(e) {
       ? body.request_id.trim().slice(0, 80) : createRequestId_();
     var props = PropertiesService.getScriptProperties();
     var expectedToken = props.getProperty('UWP_API_TOKEN');
-    action = String(body.action || 'unknown');
+    action = (typeof body.action === 'string' && body.action.trim()) ? body.action.trim() : 'unknown';
     if (!expectedToken || !constantTimeEquals_(String(body.token || ''), expectedToken)) {
       return json_({ success: false, error: 'UNAUTHORIZED' });
     }
 
-    lock.waitLock(30000);
+    if (!lock.tryLock(15000)) return json_({ success: false, error: 'LOCK_BUSY', retryable: true });
     lockWaitMs = Date.now() - requestStartedAt;
     var dispatchStartedAt = Date.now();
     var spreadsheetId = props.getProperty('UWP_SPREADSHEET_ID');
@@ -91,7 +91,9 @@ function appendErrorDiagnostic_(ss, details) {
 
 function diagnosticText_(value, maxLength) {
   if (value === null || value === undefined) return '';
-  return String(value).slice(0, maxLength);
+  var text = String(value).slice(0, maxLength);
+  // Prevent untrusted diagnostics from being interpreted as spreadsheet formulas.
+  return /^[=+\\-@]/.test(text) ? "'" + text : text;
 }
 
 function diagnosticNumber_(value) {
@@ -437,7 +439,7 @@ function findRow_(sheet, column, value) {
 }
 
 function requireString_(value, name) {
-  if (value === undefined || value === null || String(value).trim() === '') throw new Error(name + ' is required');
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(name + ' must be a non-empty string');
 }
 
 function constantTimeEquals_(a, b) {
