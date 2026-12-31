@@ -286,7 +286,7 @@ test('persists sanitized Apps Script exceptions to the append-only diagnostics s
   const firstRow = sheet.data[rowsBefore];
   assert.equal(firstRow[2], 'get');
   assert.equal(firstRow[3], 'Error');
-  assert.match(firstRow[4], /key is required/);
+  assert.match(firstRow[4], /key must be a non-empty string/);
   assert.ok(String(firstRow[1]).length > 0, 'request correlation ID must be stored');
   assert.ok(String(firstRow[5]).length > 0, 'server stack must be stored');
   assert.equal(JSON.stringify(firstRow).includes('test-secret'), false);
