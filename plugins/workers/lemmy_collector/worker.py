@@ -76,6 +76,9 @@ class LemmyCollectorWorker(BaseWorker):
         )
         limit = max(1, min(int(data.get("limit", 20)), 30))
         params = {"type_": "All", "sort": "New", "limit": limit}
+        page_cursor = data.get("page_cursor")
+        if isinstance(page_cursor, str) and page_cursor.strip():
+            params["page_cursor"] = page_cursor
         response = self.session.get(
             f"{base_url}/api/v3/post/list", params=params, timeout=(10, 30)
         )
@@ -93,8 +96,15 @@ class LemmyCollectorWorker(BaseWorker):
             raise RuntimeError("Lemmy response is missing posts array")
 
         posts = payload["posts"]
+        next_page_cursor = payload.get("next_page")
+        if next_page_cursor is not None and not isinstance(next_page_cursor, str):
+            raise RuntimeError("Lemmy next_page cursor must be a string")
         saved = inserted = duplicates = 0
-        max_created = None
+        cursor_floor = data.get("cursor_floor", data.get("cursor"))
+        try:
+            max_created = max(0, int(cursor_floor)) if cursor_floor is not None else None
+        except (TypeError, ValueError):
+            raise ValueError("Lemmy cursor_floor must be an integer timestamp")
         sample = None
         for entry in posts:
             if not isinstance(entry, dict):
@@ -149,6 +159,7 @@ class LemmyCollectorWorker(BaseWorker):
             "requested": len(posts), "saved": saved,
             "inserted_count": inserted, "duplicate_count": duplicates,
             "sample_record": sample, "max_creation_date": max_created,
+            "next_page_cursor": next_page_cursor,
             "backoff_seconds": 0, "request_count": 1,
             "poll_status": "SUCCESS", "http_status": response.status_code,
         }
