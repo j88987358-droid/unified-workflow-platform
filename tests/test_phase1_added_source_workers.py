@@ -156,3 +156,31 @@ def test_mastodon_worker_saves_public_status_without_stream_dependency():
     assert ("monitor_item", "mastodon", "615") in storage.data
     worker.shutdown()
     assert fake.closed is True
+
+
+def test_mastodon_poll_uses_saved_status_id_and_returns_next_status_cursor():
+    module = _load_worker(
+        "plugins/workers/mastodon_collector/worker.py",
+        "phase1_mastodon_cursor_worker",
+    )
+    storage = InMemoryStorage()
+    worker = module.MastodonCollectorWorker()
+    worker.initialize({"storage": storage})
+    fake = FakeSession([{
+        "id": "616", "created_at": "2026-12-31T12:01:00Z",
+        "url": "https://mastodon.social/@public-user/616",
+        "content": "<p>New status</p>",
+        "account": {"acct": "public-user"},
+        "favourites_count": 1, "replies_count": 0,
+        "tags": [], "visibility": "public",
+    }])
+    worker.session = fake
+
+    result = worker.execute({
+        "payload": {"data": {"limit": 10, "mode": "poll", "cursor": "615"}}
+    })
+
+    assert fake.calls[0]["params"]["since_id"] == "615"
+    assert result["max_status_id"] == "616"
+    assert result["max_creation_date"] is not None
+    worker.shutdown()
