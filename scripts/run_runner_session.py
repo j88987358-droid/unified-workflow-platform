@@ -203,9 +203,14 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                 # successful source poll. Persist provider backoff and do not
                 # advance that source's cursor.
                 status_code = int(result.get("http_status") or 429)
+                error_message = (
+                    f"Stack Exchange API rate limited the poll (HTTP {status_code})"
+                    if source_id == "stack_exchange"
+                    else f"{source_id} source rate limited the poll (HTTP {status_code})"
+                )
                 scheduler.record_failure(
                     source_id,
-                    f"{source_id} source rate limited the poll (HTTP {status_code})",
+                    error_message,
                     retry_after_seconds=max(0, int(result.get("backoff_seconds") or 0)),
                     task_id=task_id,
                     now=current_time,
