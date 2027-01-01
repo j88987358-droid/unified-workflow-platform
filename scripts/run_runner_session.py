@@ -120,6 +120,12 @@ def _schedule_due_source_tasks(
         payload_data = {
             "limit": min(int(source.get("max_items_per_poll", 100)), 100),
         }
+        # A configured stream-with-poll-fallback source must actually enter
+        # the worker's streaming path; the worker owns bounded poll fallback.
+        if source.get("mode") == "stream_with_poll_fallback":
+            payload_data["mode"] = "stream"
+        elif source.get("mode") in {"poll", "stream"}:
+            payload_data["mode"] = source["mode"]
         if source_id == "hacker_news":
             payload_data["query"] = source.get("query", "automation")
         elif source_id == "stack_exchange":
@@ -192,10 +198,14 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
         status = task.get("status")
         if status == "SUCCESS":
             result = task.get("result") or {}
-            if source_id == "stack_exchange" and result.get("poll_status") == "RATE_LIMITED":
+            if result.get("poll_status") == "RATE_LIMITED":
+                # A handled throttle is a successful task execution but not a
+                # successful source poll. Persist provider backoff and do not
+                # advance that source's cursor.
+                status_code = int(result.get("http_status") or 429)
                 scheduler.record_failure(
                     source_id,
-                    "Stack Exchange API rate limited the poll (HTTP 429)",
+                    f"{source_id} source rate limited the poll (HTTP {status_code})",
                     retry_after_seconds=max(0, int(result.get("backoff_seconds") or 0)),
                     task_id=task_id,
                     now=current_time,
@@ -294,7 +304,12 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                 elif source_id == "stack_exchange":
                     cursor = result.get("max_creation_date")
                 else:
-                    cursor = result.get("max_created_at_i")
+                    # Older workers return max_creation_date; HN returns
+                    # max_created_at_i. Accept both while the source contract
+                    # is standardized, so the four added workers advance state.
+                    cursor = result.get(
+                        "max_created_at_i", result.get("max_creation_date")
+                    )
                 scheduler.record_success(
                     source_id,
                     cursor=cursor,
@@ -306,7 +321,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                     now=current_time,
                     retry_after_seconds=(
                         max(0, int(result.get("backoff_seconds") or 0))
-                        if source_id == "stack_exchange" else None
+                        if result.get("backoff_seconds") is not None else None
                     ),
                 )
         elif status in {"FAILED", "DEAD_LETTER"}:
