@@ -122,15 +122,15 @@
       "worker_id": "devto_collector",
       "mode": "poll",
       "target_interval_seconds": 300,
-      "incremental_parameter": "published_timestamp_or_page_cursor",
+      "incremental_parameter": "published_timestamp_overlap_filter_on_latest_page",
       "scope": "relevant_tags_and_published_date",
       "auth": "public",
-      "notes": "Use relevant tags and published-date filters; keep page limits bounded.",
+      "notes": "Use the official newest-first /api/articles/latest endpoint, one bounded page per poll, and a persisted published timestamp overlap filter; the public API does not document a published_after parameter.",
       "request_policy": {
         "max_requests_per_poll": 1,
         "max_pages_per_poll": 1,
         "conditional_get": "only_if_endpoint_returns_validator",
-        "notes": "One combined relevant-tag request per 5-minute tick; process newest page only, then advance timestamp cursor."
+        "notes": "One request per 5-minute tick to /api/articles/latest; use a bounded per_page and persisted timestamp overlap filter. Stable source-ID dedupe handles overlap; no unsupported date-filter parameter."
       }
     },
     {
