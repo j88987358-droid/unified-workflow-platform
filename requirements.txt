@@ -10,3 +10,4 @@ praw
 pytest
 requests
 google-api-python-client==2.149.0
+websocket-client
