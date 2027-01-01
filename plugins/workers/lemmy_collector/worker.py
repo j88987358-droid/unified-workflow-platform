@@ -133,6 +133,7 @@ class LemmyCollectorWorker(BaseWorker):
             record = {
                 "source": "lemmy", "source_id": str(post_id),
                 "source_group": community.get("name") or urlparse(base_url).hostname,
+                "source_instance": urlparse(base_url).hostname,
                 "title": title, "content": post.get("body") or "",
                 "author": creator.get("name"),
                 "url": candidate_url, "published_at": created_ts,
