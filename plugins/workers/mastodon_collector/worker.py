@@ -129,6 +129,7 @@ class MastodonCollectorWorker(BaseWorker):
     def _save_statuses(self, statuses, base_url):
         saved = inserted = duplicates = 0
         cursor = None
+        max_status_id = None
         sample = None
         for status in statuses:
             parsed = self._record_status(status, base_url)
@@ -140,17 +141,23 @@ class MastodonCollectorWorker(BaseWorker):
             duplicates += int(not was_inserted)
             sample = sample or record
             cursor = max(cursor or 0, record["published_at"])
+            status_id = int(record["source_id"])
+            max_status_id = max(max_status_id or 0, status_id)
         return {
             "source": "mastodon", "base_url": base_url,
             "requested": len(statuses), "saved": saved,
             "inserted_count": inserted, "duplicate_count": duplicates,
             "sample_record": sample, "max_creation_date": cursor,
+            "max_status_id": str(max_status_id) if max_status_id is not None else None,
         }
 
-    def _poll(self, base_url, limit):
+    def _poll(self, base_url, limit, since_id=None):
+        params = {"limit": limit}
+        if since_id is not None:
+            params["since_id"] = str(since_id)
         response = self.session.get(
             f"{base_url}/api/v1/timelines/public",
-            params={"limit": limit},
+            params=params,
             timeout=(10, 30),
         )
         if response.status_code == 429:
@@ -264,13 +271,13 @@ class MastodonCollectorWorker(BaseWorker):
                 stream_error = type(exc).__name__
             else:
                 stream_error = "NoStreamEvents"
-            fallback = self._poll(base_url, limit)
+            fallback = self._poll(base_url, limit, since_id=data.get("cursor"))
             fallback["stream_fallback"] = True
             fallback["stream_error_type"] = stream_error
             return fallback
         if mode != "poll":
             raise ValueError("mode must be 'poll' or 'stream'")
-        return self._poll(base_url, limit)
+        return self._poll(base_url, limit, since_id=data.get("cursor"))
 
     def health_check(self):
         return self.repository is not None and self.session is not None
