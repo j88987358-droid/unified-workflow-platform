@@ -340,7 +340,7 @@ def test_hackernews_worker_uses_item_page_when_story_has_no_external_url():
     assert saved["url"] == "https://news.ycombinator.com/item?id=301"
 
 
-def test_hackernews_worker_configures_retry_for_transient_api_failures():
+def test_hackernews_worker_does_not_hide_retries_inside_http_adapter():
     module = _load_worker(
         "plugins/workers/hackernews_collector/worker.py",
         "test_hn_worker_retry_policy",
@@ -348,17 +348,39 @@ def test_hackernews_worker_configures_retry_for_transient_api_failures():
     worker = module.HackerNewsCollectorWorker()
     worker.initialize({"storage": InMemoryStorage()})
 
-    adapter = worker.session.get_adapter("https://")
-    retry = adapter.max_retries
-
-    assert retry.total == 4
-    assert retry.connect == 4
-    assert retry.read == 4
-    assert retry.status == 4
-    assert retry.status_forcelist == (429, 500, 502, 503, 504)
-    assert retry.respect_retry_after_header is True
-    assert retry.allowed_methods == frozenset({"GET"})
+    # One request per poll: retry timing belongs to the shared scheduler.
+    assert worker.session.get_adapter("https://").max_retries.total == 0
     worker.shutdown()
+
+
+def test_hackernews_worker_returns_rate_limit_for_shared_scheduler():
+    module = _load_worker(
+        "plugins/workers/hackernews_collector/worker.py",
+        "test_hn_worker_rate_limit",
+    )
+    worker = module.HackerNewsCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+
+    class RateLimitedResponse:
+        status_code = 429
+        headers = {"Retry-After": "90"}
+
+        def raise_for_status(self):
+            raise AssertionError("429 must be handled without a second request")
+
+    class OneAttemptSession:
+        def get(self, *args, **kwargs):
+            return RateLimitedResponse()
+
+        def close(self):
+            pass
+
+    worker.session = OneAttemptSession()
+    result = worker.execute({"payload": {"data": {"limit": 1}}})
+    assert result["poll_status"] == "RATE_LIMITED"
+    assert result["http_status"] == 429
+    assert result["backoff_seconds"] == 90
+    assert result["request_count"] == 1
 
 
 
