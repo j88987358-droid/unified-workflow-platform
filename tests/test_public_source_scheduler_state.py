@@ -155,7 +155,7 @@ def test_source_request_policies_are_bounded_and_avoid_keyword_fanout():
 def test_added_sources_advance_cursor_from_legacy_max_creation_date():
     from scripts.run_runner_session import _record_source_task_outcomes
 
-    for source_id in ("discourse", "devto", "lemmy", "mastodon"):
+    for source_id in ("discourse", "devto", "lemmy"):
         scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
         scheduler.register_sources([
             {"id": source_id, "enabled": True, "target_interval_seconds": 300}
@@ -178,6 +178,33 @@ def test_added_sources_advance_cursor_from_legacy_max_creation_date():
 
         _record_source_task_outcomes(scheduler, TaskManager(), now=fixed_clock())
         assert scheduler.get(source_id)["last_cursor"] == 1796212800
+
+
+def test_mastodon_advances_cursor_from_status_id_not_creation_timestamp():
+    from scripts.run_runner_session import _record_source_task_outcomes
+
+    scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+    scheduler.register_sources([
+        {"id": "mastodon", "enabled": True, "target_interval_seconds": 60}
+    ])
+    scheduler.record_task_scheduled("mastodon", "task-mastodon")
+
+    class TaskManager:
+        def get_task(self, task_id):
+            return {
+                "task_id": task_id,
+                "status": "SUCCESS",
+                "result": {
+                    "source": "mastodon",
+                    "saved": 1,
+                    "max_creation_date": 1796212800,
+                    "max_status_id": "114567890123456789",
+                    "request_count": 1,
+                },
+            }
+
+    _record_source_task_outcomes(scheduler, TaskManager(), now=fixed_clock())
+    assert scheduler.get("mastodon")["last_cursor"] == "114567890123456789"
 
 
 def test_all_sources_persist_provider_rate_limit_backoff_without_advancing_cursor():
