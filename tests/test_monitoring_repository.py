@@ -21,6 +21,47 @@ def test_monitoring_items_are_upserted_by_source_and_source_id():
     assert updated["record_key"] == "reddit:abc123"
 
 
+
+@pytest.mark.parametrize(
+    ("source", "namespace_field", "namespace_a", "namespace_b"),
+    [
+        ("stack_exchange", "source_group", "stackoverflow", "superuser"),
+        ("discourse", "source_group", "forum-a.example", "forum-b.example"),
+        ("lemmy", "source_instance", "lemmy-a.example", "lemmy-b.example"),
+        ("mastodon", "source_group", "social-a.example", "social-b.example"),
+    ],
+)
+def test_same_source_id_in_different_namespaces_is_not_a_duplicate(
+    source, namespace_field, namespace_a, namespace_b
+):
+    repository = MonitoringRepository(InMemoryStorage())
+    first = repository.save_item({
+        "source": source, "source_id": "123", namespace_field: namespace_a,
+        "title": "First instance",
+    })
+    second = repository.save_item({
+        "source": source, "source_id": "123", namespace_field: namespace_b,
+        "title": "Second instance",
+    })
+    repeat = repository.save_item({
+        "source": source, "source_id": "123", namespace_field: namespace_a,
+        "title": "Updated first instance",
+    })
+
+    assert first["inserted"] is True
+    assert second["inserted"] is True
+    assert repeat["inserted"] is False
+    assert first["record_key"] != second["record_key"]
+
+
+def test_global_source_ids_keep_legacy_record_key_shape():
+    repository = MonitoringRepository(InMemoryStorage())
+    result = repository.save_item({
+        "source": "hackernews", "source_id": "123",
+        "title": "Global ID",
+    })
+    assert result["record_key"] == "hackernews:123"
+
 def test_analysis_is_persisted_separately():
     storage = InMemoryStorage()
     repository = MonitoringRepository(storage)
