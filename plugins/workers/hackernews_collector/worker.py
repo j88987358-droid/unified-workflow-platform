@@ -5,8 +5,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+from email.utils import parsedate_to_datetime
 
 from platform_core.contracts.base_worker import BaseWorker
 from platform_core.monitoring.monitoring_repository import MonitoringRepository
@@ -42,20 +41,8 @@ class HackerNewsCollectorWorker(BaseWorker):
             raise RuntimeError("Shared storage is required for Hacker News collection")
         self.repository = MonitoringRepository(storage)
         self.session = requests.Session()
-        retry = Retry(
-            total=4,
-            connect=4,
-            read=4,
-            status=4,
-            backoff_factor=1,
-            status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset({"GET"}),
-            respect_retry_after_header=True,
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+        # The global source scheduler owns retries/backoff. Do not hide
+        # multiple HTTP attempts inside requests: policy is one request/poll.
         self.session.headers.update({"User-Agent": "UnifiedWorkflowPlatform/1.0"})
         self.limit = max(1, min(int(os.environ.get("UWP_HN_STORY_LIMIT", "30")), 100))
 
@@ -82,6 +69,39 @@ class HackerNewsCollectorWorker(BaseWorker):
             f"{self.SEARCH_URL}?{urlencode(params)}",
             timeout=(10, 30),
         )
+        status_code = int(getattr(response, "status_code", 200))
+        response_headers = getattr(response, "headers", {}) or {}
+        if status_code == 429:
+            retry_after = 0
+            raw_retry_after = response_headers.get("Retry-After")
+            if raw_retry_after:
+                try:
+                    retry_after = max(0, int(raw_retry_after.strip()))
+                except (TypeError, ValueError):
+                    try:
+                        retry_at = parsedate_to_datetime(raw_retry_after)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        retry_after = max(
+                            0,
+                            int((retry_at - datetime.now(timezone.utc)).total_seconds()),
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        retry_after = 0
+            return {
+                "source": "hackernews",
+                "mode": "algolia_search_by_date",
+                "requested": 0,
+                "saved": 0,
+                "inserted_count": 0,
+                "duplicate_count": 0,
+                "sample_record": None,
+                "max_created_at_i": None,
+                "request_count": 1,
+                "poll_status": "RATE_LIMITED",
+                "http_status": 429,
+                "backoff_seconds": retry_after,
+            }
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
