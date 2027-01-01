@@ -273,6 +273,65 @@ def test_lemmy_worker_saves_public_post():
     assert fake.closed is True
 
 
+
+def test_lemmy_cursor_pagination_replays_opaque_cursor_and_keeps_timestamp_floor():
+    module = _load_worker(
+        "plugins/workers/lemmy_collector/worker.py",
+        "phase1_lemmy_cursor_worker",
+    )
+    storage = InMemoryStorage()
+    worker = module.LemmyCollectorWorker()
+    worker.initialize({"storage": storage})
+    opaque_cursor = "eyJpZCI6NzE0LCJ0cyI6MTc5ODcxODQwMH0="
+    fake = FakeSession({
+        "posts": [{
+            "post": {
+                "id": 713, "name": "Older page post",
+                "published": "2026-12-30T12:00:00Z",
+                "ap_id": "https://lemmy.world/post/713",
+            },
+            "creator": {"name": "public-user"},
+            "community": {"name": "automation"},
+        }],
+        "next_page": "nextOpaqueCursor-unchanged",
+    })
+    worker.session = fake
+
+    result = worker.execute({
+        "payload": {"data": {
+            "limit": 30,
+            "page_cursor": opaque_cursor,
+            "cursor_floor": 1798718400,
+        }}
+    })
+
+    assert fake.calls[0]["params"]["page_cursor"] == opaque_cursor
+    assert fake.calls[0]["params"]["sort"] == "New"
+    assert result["next_page_cursor"] == "nextOpaqueCursor-unchanged"
+    assert result["max_creation_date"] == 1798718400
+    assert result["saved"] == 1
+    assert ("monitor_item", "lemmy", "713") in storage.data
+    worker.shutdown()
+
+
+def test_lemmy_first_page_returns_cursor_for_scheduler_resume():
+    module = _load_worker(
+        "plugins/workers/lemmy_collector/worker.py",
+        "phase1_lemmy_first_page_cursor_worker",
+    )
+    worker = module.LemmyCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    fake = FakeSession({"posts": [], "next_page": "firstPageNext"})
+    worker.session = fake
+
+    result = worker.execute({"payload": {"data": {"limit": 20}}})
+
+    assert "page_cursor" not in fake.calls[0]["params"]
+    assert result["next_page_cursor"] == "firstPageNext"
+    worker.shutdown()
+
+
+
 def test_mastodon_worker_saves_public_status_without_stream_dependency():
     module = _load_worker(
         "plugins/workers/mastodon_collector/worker.py",
