@@ -36,12 +36,12 @@ jobs:
       UWP_STAGING_HANDOFF_STAGE: ${{ inputs.stage }}
       UWP_STAGING_HANDOFF_ID: ${{ inputs.validation_id }}
       GH_TOKEN: ${{ github.token }}
-      UWP_RUNNER_REF: work/p1-global-fencing-enforcement
+      UWP_RUNNER_REF: ${{ github.ref_name }}
     steps:
       - name: Checkout the isolated feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/p1-global-fencing-enforcement
+          ref: ${{ github.ref_name }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
