@@ -140,15 +140,15 @@
       "worker_id": "lemmy_collector",
       "mode": "poll",
       "target_interval_seconds": 300,
-      "incremental_parameter": "instance_cursor_or_published_at",
+      "incremental_parameter": "lemmy_v019_next_page_cursor_plus_published_at_floor",
       "scope": "explicit_public_instance_and_community_allowlist",
       "auth": "public",
-      "notes": "Avoid federation-wide crawling; instance capabilities and limits vary.",
+      "notes": "Use Lemmy v0.19+ opaque next_page/page_cursor continuation where supported; persist cursor per configured instance. Avoid federation-wide crawling; instance capabilities and limits vary.",
       "request_policy": {
         "max_requests_per_poll": 1,
         "max_pages_per_poll": 1,
         "conditional_get": "only_if_instance_returns_validator",
-        "notes": "One configured instance/community bundle per 5-minute tick; prefer RSS/Atom conditional headers if provided; no federation-wide crawling."
+        "notes": "One request per 5-minute tick. On Lemmy v0.19+, persist response next_page and replay unchanged as page_cursor on the next tick; clear continuation when next_page is absent. Maintain a monotonic published_at floor; stable post IDs deduplicate overlaps. No federation-wide crawling."
       }
     },
     {
