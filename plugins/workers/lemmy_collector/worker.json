@@ -1,0 +1,9 @@
+{
+  "id": "lemmy_collector",
+  "name": "Lemmy Public Posts Collector",
+  "version": "1.0.0",
+  "api_version": "1.0",
+  "entry_point": "worker:LemmyCollectorWorker",
+  "enabled": true,
+  "dependencies": ["requests"]
+}
