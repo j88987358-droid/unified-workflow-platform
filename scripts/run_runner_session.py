@@ -173,6 +173,10 @@ def _schedule_due_source_tasks(
                 # Re-scan a small timestamp overlap and rely on source-ID dedupe.
                 payload_data["cursor_floor"] = int(cursor)
                 payload_data["cursor"] = max(0, int(cursor) - overlap)
+            elif source_id == "discourse":
+                # Continue the server-provided latest-feed pagination URL.
+                payload_data["cursor_floor"] = int(cursor)
+                payload_data["continuation_url"] = state.get("continuation")
             elif source_id != "github_issues":
                 payload_data["cursor"] = cursor
         task = task_manager.create_task(
@@ -308,6 +312,22 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                         task_id=task_id,
                         now=current_time,
                     )
+            elif source_id == "discourse":
+                cursor = max(
+                    int(state.get("last_cursor") or 0),
+                    int(result.get("max_creation_date") or 0),
+                ) or None
+                scheduler.record_success(
+                    source_id,
+                    cursor=cursor,
+                    etag=result.get("etag"),
+                    last_modified=result.get("last_modified"),
+                    status_code=int(result.get("status_code", 200)),
+                    request_count=int(result.get("request_count", 1)),
+                    task_id=task_id,
+                    now=current_time,
+                    continuation=result.get("next_page_url"),
+                )
             else:
                 if source_id == "github_issues":
                     cursor = result.get("max_updated_at_epoch")
