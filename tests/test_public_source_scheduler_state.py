@@ -150,3 +150,104 @@ def test_source_request_policies_are_bounded_and_avoid_keyword_fanout():
     assert policies["mastodon"]["max_requests_per_poll"] == 0
     assert "one streaming connection" in policies["mastodon"]["notes"]
     assert "Do not issue one request per keyword" in policies["hacker_news"]["notes"]
+
+
+def test_added_sources_advance_cursor_from_legacy_max_creation_date():
+    from scripts.run_runner_session import _record_source_task_outcomes
+
+    for source_id in ("discourse", "devto", "lemmy", "mastodon"):
+        scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+        scheduler.register_sources([
+            {"id": source_id, "enabled": True, "target_interval_seconds": 300}
+        ])
+        scheduler.record_task_scheduled(source_id, f"task-{source_id}")
+
+        class TaskManager:
+            def get_task(self, task_id):
+                return {
+                    "task_id": task_id,
+                    "status": "SUCCESS",
+                    "result": {
+                        "source": source_id,
+                        "saved": 1,
+                        "max_creation_date": 1796212800,
+                        "request_count": 1,
+                        "backoff_seconds": 0,
+                    },
+                }
+
+        _record_source_task_outcomes(scheduler, TaskManager(), now=fixed_clock())
+        assert scheduler.get(source_id)["last_cursor"] == 1796212800
+
+
+def test_all_sources_persist_provider_rate_limit_backoff_without_advancing_cursor():
+    from scripts.run_runner_session import _record_source_task_outcomes
+
+    for source_id in (
+        "github_issues", "stack_exchange", "hacker_news",
+        "discourse", "devto", "lemmy", "mastodon",
+    ):
+        scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+        scheduler.register_sources([
+            {"id": source_id, "enabled": True, "target_interval_seconds": 60}
+        ])
+        scheduler.record_task_scheduled(source_id, f"rate-{source_id}")
+
+        class TaskManager:
+            def get_task(self, task_id):
+                return {
+                    "task_id": task_id,
+                    "status": "SUCCESS",
+                    "result": {
+                        "poll_status": "RATE_LIMITED",
+                        "http_status": 429,
+                        "backoff_seconds": 120,
+                        "max_creation_date": 999,
+                    },
+                }
+
+        _record_source_task_outcomes(scheduler, TaskManager(), now=fixed_clock())
+        state = scheduler.get(source_id)
+        assert state["last_cursor"] is None
+        assert state["consecutive_failures"] == 1
+        assert state["retry_after"] == "2026-12-18T12:02:00+00:00"
+
+
+def test_mastodon_stream_fallback_mode_is_passed_to_worker():
+    from scripts.run_runner_session import _schedule_due_source_tasks
+
+    scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+    scheduler.register_sources([
+        {"id": "mastodon", "enabled": True, "target_interval_seconds": 60}
+    ])
+
+    class TaskManager:
+        def __init__(self):
+            self.tasks = {}
+
+        def create_task(self, task_type, payload, priority, idempotency_key):
+            task = {
+                "task_id": "mastodon-task",
+                "task_type": task_type,
+                "payload": payload,
+                "status": "PENDING",
+            }
+            self.tasks[task["task_id"]] = task
+            return task
+
+        def get_task(self, task_id):
+            return self.tasks.get(task_id)
+
+    manager = TaskManager()
+    source = {
+        "id": "mastodon",
+        "worker_id": "mastodon_collector",
+        "mode": "stream_with_poll_fallback",
+        "max_items_per_poll": 20,
+    }
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"mastodon_collector"}, now=fixed_clock()
+    )
+
+    assert scheduled == [("mastodon", "mastodon-task")]
+    assert manager.tasks["mastodon-task"]["payload"]["data"]["mode"] == "stream"
