@@ -15,6 +15,7 @@ class PublicSourceSchedulerState:
     DEFAULT_STATE = {
         "enabled": True,
         "last_cursor": None,
+        "continuation": None,
         "last_success_at": None,
         "next_due_at": None,
         "last_error": None,
@@ -152,7 +153,7 @@ class PublicSourceSchedulerState:
     def record_success(
         self, source_id, cursor=None, now=None, etag=None,
         last_modified=None, status_code=200, request_count=1, task_id=None,
-        retry_after_seconds=None,
+        retry_after_seconds=None, continuation=None,
     ):
         timestamp = self._iso(now or self.clock())
         if type(request_count) is not int or request_count < 0:
@@ -172,6 +173,7 @@ class PublicSourceSchedulerState:
                 raise ValueError(f"source {source_id!r} has no valid configured interval")
             item.update({
                 "last_cursor": cursor if cursor is not None else item.get("last_cursor"),
+                "continuation": continuation,
                 "github_search_page": 1,
                 "github_search_since": None,
                 "github_search_until": None,
