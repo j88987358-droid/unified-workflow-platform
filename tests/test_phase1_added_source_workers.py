@@ -71,6 +71,83 @@ def test_discourse_worker_saves_public_topic():
     assert fake.closed is True
 
 
+
+def test_discourse_persists_and_follows_server_pagination_url():
+    module = _load_worker(
+        "plugins/workers/discourse_collector/worker.py",
+        "phase1_discourse_pagination_worker",
+    )
+    storage = InMemoryStorage()
+    worker = module.DiscourseCollectorWorker()
+    worker.initialize({"storage": storage})
+    first = FakeSession({
+        "topic_list": {
+            "topics": [{
+                "id": 813, "title": "First page topic",
+                "slug": "first-page-topic",
+                "created_at": "2026-12-31T12:00:00Z",
+            }],
+            "more_topics_url": "/latest?no_definitions=true&page=1",
+        }
+    })
+    worker.session = first
+
+    first_result = worker.execute({"payload": {"data": {"limit": 30}}})
+
+    assert first.calls[0]["url"] == "https://meta.discourse.org/latest.json"
+    assert first_result["next_page_url"] == (
+        "https://meta.discourse.org/latest?no_definitions=true&page=1"
+    )
+
+    second = FakeSession({
+        "topic_list": {
+            "topics": [{
+                "id": 812, "title": "Second page topic",
+                "slug": "second-page-topic",
+                "created_at": "2026-12-30T12:00:00Z",
+            }],
+            "more_topics_url": None,
+        }
+    })
+    worker.session = second
+    second_result = worker.execute({
+        "payload": {"data": {
+            "limit": 30,
+            "cursor_floor": 1798718400,
+            "continuation_url": first_result["next_page_url"],
+        }}
+    })
+
+    assert second.calls[0]["url"] == (
+        "https://meta.discourse.org/latest?no_definitions=true&page=1"
+    )
+    assert second.calls[0]["params"] is None
+    assert second_result["next_page_url"] is None
+    assert second_result["max_creation_date"] == 1798718400
+    assert ("monitor_item", "discourse", "812") in storage.data
+    worker.shutdown()
+
+
+def test_discourse_rejects_cross_host_pagination_url():
+    module = _load_worker(
+        "plugins/workers/discourse_collector/worker.py",
+        "phase1_discourse_unsafe_pagination_worker",
+    )
+    worker = module.DiscourseCollectorWorker()
+    worker.initialize({"storage": InMemoryStorage()})
+    worker.session = FakeSession({
+        "topic_list": {
+            "topics": [],
+            "more_topics_url": "https://attacker.example/latest?page=2",
+        }
+    })
+
+    import pytest
+    with pytest.raises(RuntimeError, match="unsafe or unsupported"):
+        worker.execute({"payload": {"data": {"limit": 30}}})
+    worker.shutdown()
+
+
 def test_devto_worker_saves_public_article():
     module = _load_worker(
         "plugins/workers/devto_collector/worker.py",
