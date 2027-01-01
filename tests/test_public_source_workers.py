@@ -173,10 +173,20 @@ def test_collector_task_seeding_is_idempotent_per_hour():
     assert len(manager.by_key) == 1
 
 
-def test_approved_hackernews_worker_registers_with_shared_storage():
+def test_all_approved_public_source_workers_register_with_shared_storage():
     from platform_core.monitoring.health_monitor import HealthMonitor
     from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
     from platform_core.plugin_system.worker_manager import WorkerManager
+
+    expected_workers = {
+        "github_issues_collector",
+        "stackexchange_collector",
+        "hackernews_collector",
+        "discourse_collector",
+        "devto_collector",
+        "lemmy_collector",
+        "mastodon_collector",
+    }
 
     class FakeRuntime:
         initialized = True
@@ -192,9 +202,10 @@ def test_approved_hackernews_worker_registers_with_shared_storage():
 
     report = registrar.register_all(context={"storage": storage})
 
-    assert report["worker_count"] == 1
-    assert "hackernews_collector" in report["workers"]
-    assert runtime.worker_manager.health_check("hackernews_collector") is True
+    assert report["worker_count"] == 7
+    assert report["error_count"] == 0
+    assert set(report["workers"]) == expected_workers
+    assert all(runtime.worker_manager.health_check(worker_id) for worker_id in expected_workers)
     registrar.shutdown()
 
 
@@ -495,7 +506,13 @@ def test_public_source_workers_are_explicitly_approved_for_runner_registration()
     )
 
     assert approvals["approved_worker_ids"] == [
+        "github_issues_collector",
+        "stackexchange_collector",
         "hackernews_collector",
+        "discourse_collector",
+        "devto_collector",
+        "lemmy_collector",
+        "mastodon_collector",
     ]
 
 
