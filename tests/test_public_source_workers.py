@@ -650,7 +650,7 @@ def test_stackexchange_worker_collects_public_questions_with_one_request(monkeyp
     assert result["max_creation_date"] == 1797674400
     assert result["backoff_seconds"] == 240
     assert result["quota_remaining"] == 9800
-    assert ("monitor_item", "stack_exchange", "7654321") in storage.data
+    assert ("monitor_item", "stack_exchange", "stackoverflow", "7654321") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
