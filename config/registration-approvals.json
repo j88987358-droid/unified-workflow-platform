@@ -1,6 +1,12 @@
 {
   "approved_plugin_ids": [],
   "approved_worker_ids": [
-    "hackernews_collector"
+    "github_issues_collector",
+    "stackexchange_collector",
+    "hackernews_collector",
+    "discourse_collector",
+    "devto_collector",
+    "lemmy_collector",
+    "mastodon_collector"
   ]
 }
