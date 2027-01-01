@@ -2,7 +2,7 @@
 import os
 import re
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
 
@@ -73,8 +73,26 @@ class DiscourseCollectorWorker(BaseWorker):
             if category_id < 0:
                 raise ValueError("category must be a non-negative Discourse category ID")
             params["category"] = category_id
+
+        continuation = data.get("continuation_url")
+        if continuation:
+            parsed = urlparse(str(continuation))
+            base = urlparse(base_url)
+            if (
+                parsed.scheme not in ("", "https")
+                or (parsed.netloc and parsed.netloc.lower() != base.netloc.lower())
+                or parsed.username or parsed.password or parsed.fragment
+                or parsed.path not in ("/latest", "/latest.json")
+            ):
+                raise ValueError("Discourse continuation URL is outside the approved latest feed")
+            request_url = urlunparse(("https", base.netloc, parsed.path, "", parsed.query, ""))
+            request_params = None
+        else:
+            request_url = f"{base_url}/latest.json"
+            request_params = params
+
         response = self.session.get(
-            f"{base_url}/latest.json", params=params, timeout=(10, 30)
+            request_url, params=request_params, timeout=(10, 30)
         )
         if response.status_code == 429:
             return {
@@ -93,7 +111,8 @@ class DiscourseCollectorWorker(BaseWorker):
             raise RuntimeError("Discourse response is missing topics array")
 
         saved = inserted = duplicates = 0
-        max_created = None
+        cursor_floor = data.get("cursor_floor", data.get("cursor"))
+        max_created = int(cursor_floor) if cursor_floor is not None else None
         sample = None
         for topic in topics:
             if not isinstance(topic, dict):
@@ -140,8 +159,24 @@ class DiscourseCollectorWorker(BaseWorker):
                 duplicates += 1
             sample = sample or record
             saved += 1
+        more_topics_url = payload["topic_list"].get("more_topics_url")
+        next_page_url = None
+        if more_topics_url:
+            parsed_next = urlparse(str(more_topics_url))
+            base = urlparse(base_url)
+            if (
+                parsed_next.scheme not in ("", "https")
+                or (parsed_next.netloc and parsed_next.netloc.lower() != base.netloc.lower())
+                or parsed_next.username or parsed_next.password or parsed_next.fragment
+                or parsed_next.path not in ("/latest", "/latest.json")
+            ):
+                raise RuntimeError("Discourse returned an unsafe or unsupported pagination URL")
+            next_page_url = urlunparse((
+                "https", base.netloc, parsed_next.path, "", parsed_next.query, ""
+            ))
         return {
             "source": "discourse", "base_url": base_url,
+            "next_page_url": next_page_url,
             "requested": len(topics), "saved": saved,
             "inserted_count": inserted, "duplicate_count": duplicates,
             "sample_record": sample, "max_creation_date": max_created,
