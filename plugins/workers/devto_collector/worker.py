@@ -12,7 +12,7 @@ from platform_core.monitoring.monitoring_repository import MonitoringRepository
 class DevToCollectorWorker(BaseWorker):
     name = "DEV.to Public Articles Collector"
     version = "1.0.0"
-    API_URL = "https://dev.to/api/articles"
+    API_URL = "https://dev.to/api/articles/latest"
 
     def __init__(self):
         self.repository = None
@@ -49,7 +49,7 @@ class DevToCollectorWorker(BaseWorker):
         if self.repository is None or self.session is None:
             raise RuntimeError("DEV.to collector is not initialized")
         data = task.get("payload", {}).get("data", {})
-        limit = max(1, min(int(data.get("limit", 20)), 30))
+        limit = max(1, min(int(data.get("limit", 20)), 1000))
         tag = str(data.get("tag") or os.environ.get("UWP_DEVTO_TAG", "")).strip().lower()
         if tag and (len(tag) > 30 or not all(ch.isalnum() or ch in "_-" for ch in tag)):
             raise ValueError("Invalid DEV.to tag")
@@ -97,6 +97,9 @@ class DevToCollectorWorker(BaseWorker):
             except (ValueError, OverflowError):
                 continue
             max_created = max(max_created or 0, created_ts)
+            cursor = data.get("cursor")
+            if cursor is not None and created_ts < int(cursor):
+                continue
             user = article.get("user") if isinstance(article.get("user"), dict) else {}
             record = {
                 "source": "devto", "source_id": str(article_id),
