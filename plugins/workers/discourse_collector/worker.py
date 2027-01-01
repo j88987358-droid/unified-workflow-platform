@@ -65,7 +65,7 @@ class DiscourseCollectorWorker(BaseWorker):
             data.get("base_url") or os.environ.get("UWP_DISCOURSE_BASE_URL")
             or self.DEFAULT_BASE_URL
         )
-        limit = max(1, min(int(data.get("limit", 20)), 30))
+        limit = max(1, min(int(data.get("limit", 20)), 100))
         category = data.get("category")
         params = {"order": "created", "ascending": "false", "per_page": limit}
         if category is not None:
