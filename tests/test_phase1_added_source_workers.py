@@ -99,6 +99,45 @@ def test_devto_worker_saves_public_article():
     assert fake.closed is True
 
 
+
+def test_devto_uses_latest_feed_and_saved_timestamp_cursor():
+    module = _load_worker(
+        "plugins/workers/devto_collector/worker.py",
+        "phase1_devto_cursor_worker",
+    )
+    storage = InMemoryStorage()
+    worker = module.DevToCollectorWorker()
+    worker.initialize({"storage": storage})
+    fake = FakeSession([
+        {
+            "id": 914, "title": "Older article",
+            "url": "https://dev.to/public-user/older-article",
+            "published_at": "2026-12-30T12:00:00Z",
+            "user": {"username": "public-user"},
+        },
+        {
+            "id": 915, "title": "New article",
+            "url": "https://dev.to/public-user/new-article",
+            "published_at": "2026-12-31T12:00:00Z",
+            "user": {"username": "public-user"},
+        },
+    ])
+    worker.session = fake
+
+    result = worker.execute({
+        "payload": {"data": {"limit": 100, "cursor": 1798675200}}
+    })
+
+    assert fake.calls[0]["url"] == "https://dev.to/api/articles/latest"
+    assert fake.calls[0]["params"] == {"per_page": 100, "page": 1}
+    assert result["requested"] == 2
+    assert result["saved"] == 1
+    assert ("monitor_item", "devto", "915") in storage.data
+    assert ("monitor_item", "devto", "914") not in storage.data
+    assert result["max_creation_date"] == 1798718400
+    worker.shutdown()
+
+
 def test_lemmy_worker_saves_public_post():
     module = _load_worker(
         "plugins/workers/lemmy_collector/worker.py",
