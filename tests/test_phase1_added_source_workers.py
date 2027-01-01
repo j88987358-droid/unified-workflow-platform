@@ -66,7 +66,7 @@ def test_discourse_worker_saves_public_topic():
     assert result["source"] == "discourse"
     assert result["saved"] == 1
     assert result["inserted_count"] == 1
-    assert ("monitor_item", "discourse", "812") in storage.data
+    assert ("monitor_item", "discourse", "meta.discourse.org", "812") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
@@ -124,7 +124,7 @@ def test_discourse_persists_and_follows_server_pagination_url():
     assert second.calls[0]["params"] is None
     assert second_result["next_page_url"] is None
     assert second_result["max_creation_date"] == 1798718400
-    assert ("monitor_item", "discourse", "812") in storage.data
+    assert ("monitor_item", "discourse", "meta.discourse.org", "812") in storage.data
     worker.shutdown()
 
 
@@ -171,7 +171,7 @@ def test_devto_worker_saves_public_article():
     assert result["source"] == "devto"
     assert result["saved"] == 1
     assert result["inserted_count"] == 1
-    assert ("monitor_item", "devto", "913") in storage.data
+    assert ("monitor_item", "devto", "dev.to", "913") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
@@ -209,8 +209,8 @@ def test_devto_uses_latest_feed_and_saved_timestamp_cursor():
     assert fake.calls[0]["params"] == {"per_page": 100, "page": 1}
     assert result["requested"] == 2
     assert result["saved"] == 1
-    assert ("monitor_item", "devto", "915") in storage.data
-    assert ("monitor_item", "devto", "914") not in storage.data
+    assert ("monitor_item", "devto", "dev.to", "915") in storage.data
+    assert ("monitor_item", "devto", "dev.to", "914") not in storage.data
     assert result["max_creation_date"] == 1798718400
     worker.shutdown()
 
@@ -268,7 +268,7 @@ def test_lemmy_worker_saves_public_post():
     assert result["source"] == "lemmy"
     assert result["saved"] == 1
     assert result["inserted_count"] == 1
-    assert ("monitor_item", "lemmy", "714") in storage.data
+    assert ("monitor_item", "lemmy", "lemmy.world", "714") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
@@ -310,7 +310,7 @@ def test_lemmy_cursor_pagination_replays_opaque_cursor_and_keeps_timestamp_floor
     assert result["next_page_cursor"] == "nextOpaqueCursor-unchanged"
     assert result["max_creation_date"] == 1798718400
     assert result["saved"] == 1
-    assert ("monitor_item", "lemmy", "713") in storage.data
+    assert ("monitor_item", "lemmy", "lemmy.world", "713") in storage.data
     worker.shutdown()
 
 
@@ -356,7 +356,7 @@ def test_mastodon_worker_saves_public_status_without_stream_dependency():
     assert result["source"] == "mastodon"
     assert result["saved"] == 1
     assert result["inserted_count"] == 1
-    assert ("monitor_item", "mastodon", "615") in storage.data
+    assert ("monitor_item", "mastodon", "mastodon.social", "615") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
