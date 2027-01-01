@@ -171,6 +171,7 @@ def _schedule_due_source_tasks(
             elif source_id == "devto":
                 # DEV.to exposes a newest-first page, not a published_after filter.
                 # Re-scan a small timestamp overlap and rely on source-ID dedupe.
+                payload_data["cursor_floor"] = int(cursor)
                 payload_data["cursor"] = max(0, int(cursor) - overlap)
             elif source_id != "github_issues":
                 payload_data["cursor"] = cursor
