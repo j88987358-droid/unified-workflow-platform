@@ -156,3 +156,55 @@ def test_mastodon_worker_saves_public_status_without_stream_dependency():
     assert ("monitor_item", "mastodon", "615") in storage.data
     worker.shutdown()
     assert fake.closed is True
+
+
+def test_all_seven_public_workers_register_with_shared_storage(tmp_path):
+    import json
+
+    from platform_core.monitoring.health_monitor import HealthMonitor
+    from platform_core.plugin_system.auto_registrar import AutomaticRegistrar
+    from platform_core.plugin_system.worker_manager import WorkerManager
+
+    worker_ids = [
+        "github_issues_collector",
+        "stackexchange_collector",
+        "hackernews_collector",
+        "discourse_collector",
+        "devto_collector",
+        "lemmy_collector",
+        "mastodon_collector",
+    ]
+    approval_file = tmp_path / "registration-approvals.json"
+    approval_file.write_text(
+        json.dumps({
+            "approved_plugin_ids": [],
+            "approved_worker_ids": worker_ids,
+        }),
+        encoding="utf-8",
+    )
+
+    class FakeRuntime:
+        initialized = True
+
+        def __init__(self, storage):
+            self.task_storage = storage
+            self.worker_manager = WorkerManager()
+            self.health_monitor = HealthMonitor()
+
+    storage = InMemoryStorage()
+    runtime = FakeRuntime(storage)
+    registrar = AutomaticRegistrar(
+        runtime,
+        approval_file=str(approval_file),
+    )
+
+    report = registrar.register_all(context={"storage": storage})
+
+    assert report["worker_count"] == 7
+    assert report["error_count"] == 0
+    assert set(report["workers"]) == set(worker_ids)
+    assert all(
+        runtime.worker_manager.health_check(worker_id)
+        for worker_id in worker_ids
+    )
+    registrar.shutdown()
