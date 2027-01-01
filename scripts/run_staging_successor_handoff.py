@@ -28,7 +28,7 @@ def build_storage():
 
 
 def dispatch_successor(validation_id):
-    ref = os.environ.get("UWP_RUNNER_REF", "work/p1-global-fencing-enforcement")
+    ref = os.environ.get("UWP_RUNNER_REF", "work/phase1-seven-source-integration")
     command = [
         "gh", "workflow", "run", "staging-successor-handoff-e2e.yml",
         "--ref", ref, "-f", "stage=successor",
