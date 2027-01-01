@@ -177,6 +177,11 @@ def _schedule_due_source_tasks(
                 # Continue the server-provided latest-feed pagination URL.
                 payload_data["cursor_floor"] = int(cursor)
                 payload_data["continuation_url"] = state.get("continuation")
+            elif source_id == "lemmy":
+                # Lemmy v0.19+ returns an opaque next_page cursor. Persist and
+                # replay it unchanged; timestamps remain a monotonic floor.
+                payload_data["cursor_floor"] = int(cursor)
+                payload_data["page_cursor"] = state.get("continuation")
             elif source_id != "github_issues":
                 payload_data["cursor"] = cursor
         task = task_manager.create_task(
@@ -312,7 +317,7 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                         task_id=task_id,
                         now=current_time,
                     )
-            elif source_id == "discourse":
+            elif source_id in {"discourse", "lemmy"}:
                 cursor = max(
                     int(state.get("last_cursor") or 0),
                     int(result.get("max_creation_date") or 0),
@@ -326,7 +331,11 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                     request_count=int(result.get("request_count", 1)),
                     task_id=task_id,
                     now=current_time,
-                    continuation=result.get("next_page_url"),
+                    continuation=(
+                        result.get("next_page_url")
+                        if source_id == "discourse"
+                        else result.get("next_page_cursor")
+                    ),
                 )
             else:
                 if source_id == "github_issues":
