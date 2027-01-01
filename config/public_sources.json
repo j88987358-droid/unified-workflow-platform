@@ -104,15 +104,15 @@
       "worker_id": "discourse_collector",
       "mode": "poll",
       "target_interval_seconds": 300,
-      "incremental_parameter": "instance_cursor_or_created_at",
+      "incremental_parameter": "persisted_more_topics_url_plus_created_at_floor",
       "scope": "explicit_public_instance_allowlist",
       "auth": "public",
-      "notes": "No unrestricted instance discovery; respect per-instance throttling and robots/terms.",
+      "notes": "Use the same-host more_topics_url continuation returned by the public latest feed; persist it between bounded polls. No unrestricted instance discovery; respect per-instance throttling and terms.",
       "request_policy": {
         "max_requests_per_poll": 1,
         "max_pages_per_poll": 1,
         "conditional_get": "only_if_instance_returns_validator",
-        "notes": "One configured instance/query bundle per 5-minute tick; reuse ETag/Last-Modified if returned; avoid multiple category fan-outs."
+        "notes": "One request per 5-minute tick. Follow one same-host more_topics_url page per poll, persist continuation in shared scheduler state, and retain a monotonic created_at cursor floor. Return to page one when more_topics_url is absent."
       }
     },
     {
