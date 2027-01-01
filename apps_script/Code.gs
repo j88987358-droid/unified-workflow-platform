@@ -411,9 +411,17 @@ function monitorRecordUpsert_(ss, body, sheetName, sourceField, idField) {
   requireString_(record[idField], idField);
   var source = String(record[sourceField]).trim().toLowerCase();
   var sourceId = String(record[idField]).trim();
+  var namespace = '';
+  if (typeof record.source_instance === 'string' && record.source_instance.trim()) {
+    namespace = record.source_instance.trim().toLowerCase();
+  } else if (typeof record.source_group === 'string' && record.source_group.trim()) {
+    namespace = record.source_group.trim().toLowerCase();
+  }
   var sheet = ensureSheet_(ss, sheetName, ['record_key', 'source', 'source_id', 'record_json', 'updated_at']);
-  var key = source + ':' + sourceId;
+  var key = namespace ? source + ':' + namespace + ':' + sourceId : source + ':' + sourceId;
   var row = findRow_(sheet, 1, key);
+  // Migrate a legacy source:id row in place on its next namespaced update.
+  if (!row && namespace) row = findRow_(sheet, 1, source + ':' + sourceId);
   var inserted = !row;
   if (!row) row = Math.max(sheet.getLastRow() + 1, 2);
   sheet.getRange(row, 1, 1, 5).setValues([[key, source, sourceId, JSON.stringify(record), new Date().toISOString()]]);
