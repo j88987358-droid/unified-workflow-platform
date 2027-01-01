@@ -154,7 +154,7 @@ jobs:
       - name: Checkout the P1 feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/p1-global-fencing-enforcement
+          ref: ${{ github.ref_name }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
