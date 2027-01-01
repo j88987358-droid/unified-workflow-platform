@@ -180,17 +180,21 @@ class InMemoryStorage(BaseStorage):
     def monitor_upsert(self, record):
         source = str(record["source"]).strip().lower()
         source_id = str(record["source_id"]).strip()
-        key = ("monitor_item", source, source_id)
+        namespace = str(record.get("source_instance") or record.get("source_group") or "").strip().lower()
+        key = ("monitor_item", source, namespace, source_id)
+        record_key = f"{source}:{namespace}:{source_id}" if namespace else f"{source}:{source_id}"
         with self._lock:
             inserted = key not in self.data
             self.data[key] = deepcopy(record)
-            return {"success": True, "inserted": inserted, "record_key": f"{source}:{source_id}"}
+            return {"success": True, "inserted": inserted, "record_key": record_key}
 
     def monitor_analysis_upsert(self, record):
         source = str(record["source"]).strip().lower()
         source_id = str(record["source_id"]).strip()
-        key = ("monitor_analysis", source, source_id)
+        namespace = str(record.get("source_instance") or record.get("source_group") or "").strip().lower()
+        key = ("monitor_analysis", source, namespace, source_id)
+        record_key = f"{source}:{namespace}:{source_id}" if namespace else f"{source}:{source_id}"
         with self._lock:
             inserted = key not in self.data
             self.data[key] = deepcopy(record)
-            return {"success": True, "inserted": inserted, "record_key": f"{source}:{source_id}"}
+            return {"success": True, "inserted": inserted, "record_key": record_key}
