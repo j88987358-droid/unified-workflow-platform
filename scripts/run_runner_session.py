@@ -56,7 +56,7 @@ def _pending_work(task_manager, lease_storage=None):
 def _dispatch_successor(run=subprocess.run, sleep=time.sleep, max_attempts=3):
     """Dispatch a successor, retrying transient GitHub CLI/API failures."""
     workflow = os.environ.get("UWP_RUNNER_WORKFLOW", "phase-a-runner-session.yml")
-    ref = os.environ.get("UWP_RUNNER_REF", "work/p1-global-fencing-enforcement")
+    ref = os.environ.get("UWP_RUNNER_REF", "work/phase1-seven-source-integration")
     command = ["gh", "workflow", "run", workflow, "--ref", ref, "-f", "reason=handoff"]
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
