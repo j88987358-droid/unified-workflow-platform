@@ -251,3 +251,70 @@ def test_mastodon_stream_fallback_mode_is_passed_to_worker():
 
     assert scheduled == [("mastodon", "mastodon-task")]
     assert manager.tasks["mastodon-task"]["payload"]["data"]["mode"] == "stream"
+
+
+
+def test_discourse_continuation_is_persisted_and_reused_by_next_scheduled_task():
+    from scripts.run_runner_session import (
+        _record_source_task_outcomes, _schedule_due_source_tasks,
+    )
+
+    scheduler = PublicSourceSchedulerState(InMemoryStorage(), clock=fixed_clock)
+    scheduler.register_sources([
+        {"id": "discourse", "enabled": True, "target_interval_seconds": 300}
+    ])
+    scheduler.record_task_scheduled("discourse", "discourse-first")
+
+    class CompletedTaskManager:
+        def get_task(self, task_id):
+            return {
+                "task_id": task_id,
+                "status": "SUCCESS",
+                "result": {
+                    "max_creation_date": 1798718400,
+                    "next_page_url": "https://meta.discourse.org/latest?page=2",
+                    "request_count": 1,
+                },
+            }
+
+    _record_source_task_outcomes(
+        scheduler, CompletedTaskManager(), now=fixed_clock()
+    )
+    state = scheduler.get("discourse")
+    assert state["last_cursor"] == 1798718400
+    assert state["continuation"] == "https://meta.discourse.org/latest?page=2"
+
+    later = datetime(2026, 12, 18, 12, 5, tzinfo=timezone.utc)
+
+    class PendingTaskManager:
+        def __init__(self):
+            self.tasks = {}
+
+        def create_task(self, task_type, payload, priority, idempotency_key):
+            task = {
+                "task_id": "discourse-second",
+                "task_type": task_type,
+                "payload": payload,
+                "status": "PENDING",
+            }
+            self.tasks[task["task_id"]] = task
+            return task
+
+        def get_task(self, task_id):
+            return self.tasks.get(task_id)
+
+    manager = PendingTaskManager()
+    source = {
+        "id": "discourse",
+        "worker_id": "discourse_collector",
+        "mode": "poll",
+        "max_items_per_poll": 30,
+        "overlap_window_seconds": 120,
+    }
+    scheduled = _schedule_due_source_tasks(
+        scheduler, manager, [source], {"discourse_collector"}, now=later
+    )
+    assert scheduled == [("discourse", "discourse-second")]
+    data = manager.tasks["discourse-second"]["payload"]["data"]
+    assert data["continuation_url"] == "https://meta.discourse.org/latest?page=2"
+    assert data["cursor_floor"] == 1798718400
