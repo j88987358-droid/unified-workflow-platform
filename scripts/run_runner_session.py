@@ -308,10 +308,13 @@ def _record_source_task_outcomes(scheduler, task_manager, scheduled_tasks=None, 
                     cursor = result.get("max_updated_at_epoch")
                 elif source_id == "stack_exchange":
                     cursor = result.get("max_creation_date")
+                elif source_id == "mastodon":
+                    # Mastodon incremental timeline requests require a status ID,
+                    # not a publication timestamp.
+                    cursor = result.get("max_status_id")
                 else:
                     # Older workers return max_creation_date; HN returns
-                    # max_created_at_i. Accept both while the source contract
-                    # is standardized, so the four added workers advance state.
+                    # max_created_at_i.
                     cursor = result.get(
                         "max_created_at_i", result.get("max_creation_date")
                     )
