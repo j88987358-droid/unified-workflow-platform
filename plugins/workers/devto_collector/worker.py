@@ -71,7 +71,8 @@ class DevToCollectorWorker(BaseWorker):
             raise RuntimeError("DEV.to API response must be an article array")
 
         saved = inserted = duplicates = 0
-        max_created = None
+        cursor_floor = data.get("cursor_floor", data.get("cursor"))
+        max_created = int(cursor_floor) if cursor_floor is not None else None
         sample = None
         for article in payload:
             if not isinstance(article, dict):
