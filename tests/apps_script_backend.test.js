@@ -248,6 +248,58 @@ test('monitoring upsert durably stores records and deduplicates by source plus s
   assert.equal(call('runner_lease_release', fence).released, true);
 });
 
+test('monitoring upserts namespace IDs by site or instance and migrate legacy keys', () => {
+  const acquired = call('runner_lease_acquire', { owner: 'monitor-namespace-runner', lease_seconds: 180 });
+  assert.equal(acquired.acquired, true);
+  const fence = {
+    owner: 'monitor-namespace-runner',
+    fencing_token: acquired.fencing_token
+  };
+
+  const legacy = call('monitor_upsert', {
+    ...fence,
+    record: { source: 'stack_exchange', source_id: '42', title: 'Legacy row' }
+  });
+  assert.equal(legacy.inserted, true);
+
+  const migrated = call('monitor_upsert', {
+    ...fence,
+    record: {
+      source: 'stack_exchange', source_id: '42',
+      source_group: 'stackoverflow', title: 'Migrated row'
+    }
+  });
+  assert.equal(migrated.success, true);
+  assert.equal(migrated.inserted, false);
+  assert.equal(migrated.record_key, 'stack_exchange:stackoverflow:42');
+
+  const otherSite = call('monitor_upsert', {
+    ...fence,
+    record: {
+      source: 'stack_exchange', source_id: '42',
+      source_group: 'superuser', title: 'Other site'
+    }
+  });
+  assert.equal(otherSite.inserted, true);
+  assert.equal(otherSite.record_key, 'stack_exchange:superuser:42');
+
+  const repeat = call('monitor_upsert', {
+    ...fence,
+    record: {
+      source: 'stack_exchange', source_id: '42',
+      source_group: 'stackoverflow', title: 'Updated migrated row'
+    }
+  });
+  assert.equal(repeat.inserted, false);
+
+  const sheet = spreadsheet.getSheetByName('MonitoredItems');
+  assert.ok(sheet.data.some(row => row[0] === 'stack_exchange:stackoverflow:42'));
+  assert.ok(sheet.data.some(row => row[0] === 'stack_exchange:superuser:42'));
+  assert.ok(!sheet.data.some(row => row[0] === 'stack_exchange:42'));
+
+  assert.equal(call('runner_lease_release', fence).released, true);
+});
+
 test('compare-and-set write requires valid API token', () => {
   const denied = call('compare_and_set', { key: 'secure', expected_revision: 0, new_value: { x: 1 } }, 'bad-token');
   assert.equal(denied.success, false);
