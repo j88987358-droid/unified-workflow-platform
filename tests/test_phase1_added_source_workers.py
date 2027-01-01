@@ -138,6 +138,34 @@ def test_devto_uses_latest_feed_and_saved_timestamp_cursor():
     worker.shutdown()
 
 
+
+def test_devto_timestamp_cursor_does_not_move_backwards_on_unchanged_feed():
+    module = _load_worker(
+        "plugins/workers/devto_collector/worker.py",
+        "phase1_devto_cursor_floor_worker",
+    )
+    storage = InMemoryStorage()
+    worker = module.DevToCollectorWorker()
+    worker.initialize({"storage": storage})
+    fake = FakeSession([{
+        "id": 916, "title": "Previously collected article",
+        "url": "https://dev.to/public-user/previously-collected",
+        "published_at": "2026-12-30T12:00:00Z",
+        "user": {"username": "public-user"},
+    }])
+    worker.session = fake
+
+    result = worker.execute({
+        "payload": {"data": {
+            "limit": 100, "cursor": 1798675080, "cursor_floor": 1798675200
+        }}
+    })
+
+    assert result["saved"] == 0
+    assert result["max_creation_date"] == 1798675200
+    worker.shutdown()
+
+
 def test_lemmy_worker_saves_public_post():
     module = _load_worker(
         "plugins/workers/lemmy_collector/worker.py",
