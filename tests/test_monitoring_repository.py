@@ -85,3 +85,36 @@ def test_source_and_id_are_required():
     repository = MonitoringRepository(InMemoryStorage())
     with pytest.raises(ValueError, match="source_id"):
         repository.save_item({"source": "reddit"})
+
+
+@pytest.mark.parametrize("upsert_method", ["monitor_upsert", "monitor_analysis_upsert"])
+def test_same_lemmy_instance_and_id_in_different_communities_are_distinct(upsert_method):
+    storage = InMemoryStorage()
+    upsert = getattr(storage, upsert_method)
+    common = {"source": "lemmy", "source_instance": "lemmy.example", "source_id": "123"}
+
+    first = upsert({**common, "source_group": "community-a"})
+    second = upsert({**common, "source_group": "community-b"})
+    repeat = upsert({**common, "source_group": "community-a", "title": "Updated"})
+
+    assert first["inserted"] is True
+    assert second["inserted"] is True
+    assert repeat["inserted"] is False
+    assert first["record_key"] == "lemmy:lemmy.example:community-a:123"
+    assert second["record_key"] == "lemmy:lemmy.example:community-b:123"
+
+
+@pytest.mark.parametrize("upsert_method", ["monitor_upsert", "monitor_analysis_upsert"])
+def test_same_lemmy_community_id_in_different_instances_are_distinct(upsert_method):
+    storage = InMemoryStorage()
+    upsert = getattr(storage, upsert_method)
+    common = {"source": "lemmy", "source_group": "community-a", "source_id": "123"}
+
+    first = upsert({**common, "source_instance": "lemmy-a.example"})
+    second = upsert({**common, "source_instance": "lemmy-b.example"})
+    repeat = upsert({**common, "source_instance": "lemmy-a.example"})
+
+    assert first["inserted"] is True
+    assert second["inserted"] is True
+    assert repeat["inserted"] is False
+    assert first["record_key"] != second["record_key"]
