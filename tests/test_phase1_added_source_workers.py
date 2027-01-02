@@ -268,7 +268,7 @@ def test_lemmy_worker_saves_public_post():
     assert result["source"] == "lemmy"
     assert result["saved"] == 1
     assert result["inserted_count"] == 1
-    assert ("monitor_item", "lemmy", "lemmy.world", "714") in storage.data
+    assert ("monitor_item", "lemmy", "lemmy.world", "automation", "714") in storage.data
     worker.shutdown()
     assert fake.closed is True
 
@@ -310,7 +310,7 @@ def test_lemmy_cursor_pagination_replays_opaque_cursor_and_keeps_timestamp_floor
     assert result["next_page_cursor"] == "nextOpaqueCursor-unchanged"
     assert result["max_creation_date"] == 1798718400
     assert result["saved"] == 1
-    assert ("monitor_item", "lemmy", "lemmy.world", "713") in storage.data
+    assert ("monitor_item", "lemmy", "lemmy.world", "automation", "713") in storage.data
     worker.shutdown()
 
 
