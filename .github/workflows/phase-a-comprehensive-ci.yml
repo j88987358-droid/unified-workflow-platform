@@ -5,6 +5,7 @@ on:
     branches:
       - work/phase-a-rca-01-hybrid-leases
       - work/p1-global-fencing-enforcement
+      - work/phase1-seven-source-integration
     paths:
       - '**.py'
       - 'apps_script/**'
