@@ -998,3 +998,21 @@ function constantTimeEquals_(a, b) {
   if (a.length !== b.length) return false;
 
   var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+
+function safeError_(err) {
+  var message = err && err.message ? err.message : err;
+  return redactSecrets_(String(message).slice(0, 300));
+}
+
+
+function json_(value) {
+  return ContentService
+    .createTextOutput(JSON.stringify(value))
+    .setMimeType(ContentService.MimeType.JSON);
+}
