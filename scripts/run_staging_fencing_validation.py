@@ -185,6 +185,10 @@ def main():
 
         # A successor session must restore the previous durable checkpoint
         # only after it has acquired the new global lease/fencing token.
+        # Initialize the successor's task manager immediately after acquiring
+        # its lease. If session restoration fails, finally can still use the
+        # current owner's fence to remove the isolated staging task records.
+        manager_b = PersistentTaskManager(storage, fencing_context=context_b)
         session_b = RunnerSessionManager(
             storage=storage,
             namespace=namespace,
@@ -201,7 +205,6 @@ def main():
             raise RuntimeError("Successor session generation did not advance")
         if context_b[1] <= old_token:
             raise RuntimeError("New runner did not receive a higher fencing token")
-        manager_b = PersistentTaskManager(storage, fencing_context=context_b)
 
         # Exercise real stale-task recovery against the staging backend while
         # Runner B owns the global lease. The task-level lease is claimed by
@@ -312,9 +315,29 @@ def main():
             cleanup_completed=True,
         )
     finally:
-        # Cleanup only through the currently valid fencing context. If B has
-        # acquired the lease, A is stale and must never be used for cleanup.
-        active_manager = manager_b if lease_b._started else manager_a
+        # Cleanup only through a manager bound to the lease that is still held.
+        # Never fall back to Runner A after its lease has been released.
+        active_lease = (
+            lease_b if lease_b._started
+            else lease_a if lease_a._started
+            else None
+        )
+        active_manager = (
+            manager_b if lease_b._started
+            else manager_a if lease_a._started
+            else None
+        )
+        if active_lease is not None and active_manager is None:
+            try:
+                active_manager = PersistentTaskManager(
+                    storage, fencing_context=active_lease.fencing_context()
+                )
+            except Exception as cleanup_exc:
+                log(
+                    "staging_cleanup_task_manager_unavailable",
+                    error_type=type(cleanup_exc).__name__,
+                )
+
         if active_manager is not None:
             for cleanup_task_id in (recovery_task_id, task_id):
                 if cleanup_task_id is not None:
@@ -328,6 +351,15 @@ def main():
                             "staging_cleanup_task_failed",
                             error_type=type(cleanup_exc).__name__,
                         )
+        elif recovery_task_id is not None or task_id is not None:
+            log(
+                "staging_cleanup_task_deferred",
+                reason="no_active_fenced_manager",
+            )
+
+        # The session key is unique to this validation run. Attempt its cleanup
+        # whenever one of the validation runners still owns the global lease.
+        if active_lease is not None:
             try:
                 cleanup_step("delete_runner_session_state", lambda: storage.delete(session_key))
             except Exception as cleanup_exc:
@@ -335,6 +367,12 @@ def main():
                     "staging_cleanup_session_failed",
                     error_type=type(cleanup_exc).__name__,
                 )
+        else:
+            log(
+                "staging_cleanup_session_deferred",
+                reason="no_active_runner_lease",
+            )
+
         for lease_name, lease in (("b", lease_b), ("a", lease_a)):
             if lease._started:
                 try:
