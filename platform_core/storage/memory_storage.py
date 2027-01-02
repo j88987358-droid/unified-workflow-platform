@@ -177,23 +177,30 @@ class InMemoryStorage(BaseStorage):
                 return {"success": True, "released": True}
             return {"success": True, "released": False}
 
-    def monitor_upsert(self, record):
+    @staticmethod
+    def _monitor_record_identity(record, record_type):
         source = str(record["source"]).strip().lower()
         source_id = str(record["source_id"]).strip()
-        namespace = str(record.get("source_instance") or record.get("source_group") or "").strip().lower()
-        key = ("monitor_item", source, namespace, source_id) if namespace else ("monitor_item", source, source_id)
+        source_instance = str(record.get("source_instance") or "").strip().lower()
+        source_group = str(record.get("source_group") or "").strip().lower()
+
+        # Match the production Apps Script key contract: an instance-scoped
+        # record may also need its group/community to disambiguate local IDs.
+        namespace_parts = tuple(part for part in (source_instance, source_group) if part)
+        key = (record_type, source, *namespace_parts, source_id)
+        namespace = ":".join(namespace_parts)
         record_key = f"{source}:{namespace}:{source_id}" if namespace else f"{source}:{source_id}"
+        return key, record_key
+
+    def monitor_upsert(self, record):
+        key, record_key = self._monitor_record_identity(record, "monitor_item")
         with self._lock:
             inserted = key not in self.data
             self.data[key] = deepcopy(record)
             return {"success": True, "inserted": inserted, "record_key": record_key}
 
     def monitor_analysis_upsert(self, record):
-        source = str(record["source"]).strip().lower()
-        source_id = str(record["source_id"]).strip()
-        namespace = str(record.get("source_instance") or record.get("source_group") or "").strip().lower()
-        key = ("monitor_analysis", source, namespace, source_id) if namespace else ("monitor_analysis", source, source_id)
-        record_key = f"{source}:{namespace}:{source_id}" if namespace else f"{source}:{source_id}"
+        key, record_key = self._monitor_record_identity(record, "monitor_analysis")
         with self._lock:
             inserted = key not in self.data
             self.data[key] = deepcopy(record)
