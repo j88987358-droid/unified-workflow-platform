@@ -42,7 +42,7 @@ jobs:
       - name: Checkout P1 feature branch
         uses: actions/checkout@v4
         with:
-          ref: work/p1-global-fencing-enforcement
+          ref: work/phase1-seven-source-integration
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -68,5 +68,5 @@ jobs:
           UWP_RECOVERY_MODE: ${{ github.event_name == 'schedule' && 'recover' || inputs.mode || 'dry_run' }}
           UWP_RECOVERY_APPROVED: ${{ github.event_name == 'schedule' && 'true' || inputs.approve_recovery || false }}
           GH_TOKEN: ${{ github.token }}
-          UWP_RUNNER_REF: work/p1-global-fencing-enforcement
+          UWP_RUNNER_REF: work/phase1-seven-source-integration
         run: PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}" python scripts/run_recovery_watchdog.py
